@@ -7,11 +7,13 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/elazarl/goproxy"
 
+	"github.com/Roachbones/discordless/discordless-go/internal/gateway"
 	"github.com/Roachbones/discordless/discordless-go/internal/ingest"
 )
 
@@ -35,9 +37,35 @@ func NewServer(listen string, logger *slog.Logger, ingester *ingest.Service, ver
 			return resp
 		}
 
+		if isDiscordGatewayHandshake(resp.Request) && isWebSocketUpgrade(resp) {
+			logger.Info("saw discord gateway handshake", "url", resp.Request.URL.String())
+			stream := gateway.NewStream(logger, ingester, resp.Request.URL.String())
+			origBody := resp.Body
+			readWriter, ok := origBody.(io.ReadWriter)
+			if !ok {
+				logger.Warn("gateway body is not read-writable", "url", resp.Request.URL.String())
+				return resp
+			}
+			resp.Body = &gateway.TapReadWriter{
+				Inner: readWriter,
+				CloseFunc: func() error {
+					return origBody.Close()
+				},
+				OnRead: func(p []byte) error {
+					if err := stream.WriteServerBytes(context.Background(), p, time.Now().UTC()); err != nil {
+						logger.Warn("gateway capture error", "error", err, "url", resp.Request.URL.String())
+					}
+					return nil
+				},
+			}
+			return resp
+		}
+
 		if !isDiscordJSONResponse(resp.Request) {
 			return resp
 		}
+
+		logger.Info("saw discord rest response", "url", resp.Request.URL.String())
 
 		body, err := io.ReadAll(resp.Body)
 		if err != nil {
@@ -52,6 +80,10 @@ func NewServer(listen string, logger *slog.Logger, ingester *ingest.Service, ver
 		contentType := resp.Header.Get("Content-Type")
 		if !strings.Contains(contentType, "application/json") {
 			return resp
+		}
+
+		if isGuildMetadataURL(resp.Request.URL) {
+			logger.Info("guild metadata response body", "url", resp.Request.URL.String(), "body_preview", previewBody(body, 400))
 		}
 
 		kind, count, err := ingester.IngestRESTResponse(context.Background(), resp.Request.URL.String(), body, time.Now().UTC())
@@ -86,10 +118,55 @@ func isDiscordJSONResponse(req *http.Request) bool {
 	if !strings.EqualFold(req.Method, http.MethodGet) {
 		return false
 	}
-	host := strings.ToLower(req.URL.Hostname())
-	if host != "discord.com" && host != "www.discord.com" {
+	if !isDiscordHost(req.URL.Hostname()) {
 		return false
 	}
 	path := req.URL.Path
 	return strings.HasPrefix(path, "/api/v")
+}
+
+func isDiscordGatewayHandshake(req *http.Request) bool {
+	if req == nil || req.URL == nil {
+		return false
+	}
+	if !strings.EqualFold(req.Method, http.MethodGet) {
+		return false
+	}
+	host := strings.ToLower(req.URL.Hostname())
+	return strings.Contains(host, "gateway") && isDiscordHost(host)
+}
+
+func isWebSocketUpgrade(resp *http.Response) bool {
+	if resp == nil {
+		return false
+	}
+	return resp.StatusCode == http.StatusSwitchingProtocols && strings.Contains(strings.ToLower(resp.Header.Get("Upgrade")), "websocket")
+}
+
+func isDiscordHost(host string) bool {
+	host = strings.ToLower(host)
+	for _, suffix := range []string{"discord.com", "discord.gg", "discord.net", "discordapp.com", "discordapp.net"} {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isGuildMetadataURL(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	path := u.Path
+	return strings.Contains(path, "/guilds/") || strings.HasSuffix(path, "/users/@me/guilds")
+}
+
+func previewBody(body []byte, max int) string {
+	text := string(body)
+	text = strings.ReplaceAll(text, "\n", " ")
+	text = strings.ReplaceAll(text, "\r", " ")
+	if len(text) > max {
+		return text[:max]
+	}
+	return text
 }

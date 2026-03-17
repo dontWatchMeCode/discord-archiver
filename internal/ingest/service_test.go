@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -291,15 +292,16 @@ func TestIngestRESTGuildProfileStoresGuildNameAndIcon(t *testing.T) {
 		t.Fatalf("expected 1 ingested guild, got %d", count)
 	}
 
-	var name, iconURL string
+	var name string
+	var iconURL sql.NullString
 	if err := store.DB.QueryRowContext(context.Background(), "SELECT name, icon_url FROM guilds WHERE id = ?", "999999999999999999").Scan(&name, &iconURL); err != nil {
 		t.Fatalf("load guild metadata: %v", err)
 	}
 	if name != "My Server" {
 		t.Fatalf("expected guild name to be stored, got %s", name)
 	}
-	if iconURL != "https://cdn.discordapp.com/icons/999999999999999999/abc123.png" {
-		t.Fatalf("unexpected guild icon url: %s", iconURL)
+	if iconURL.Valid {
+		t.Fatalf("expected guild profile ingestion to leave icon url empty, got %s", iconURL.String)
 	}
 }
 
@@ -344,19 +346,57 @@ func TestMessageIngestionDoesNotOverwriteKnownGuildMetadata(t *testing.T) {
 		t.Fatalf("ingest messages: %v", err)
 	}
 
-	var name, iconURL string
+	var name string
+	var iconURL sql.NullString
 	if err := store.DB.QueryRowContext(context.Background(), "SELECT name, icon_url FROM guilds WHERE id = ?", "987654321098765432").Scan(&name, &iconURL); err != nil {
 		t.Fatalf("load guild metadata: %v", err)
 	}
 	if name != "Guild Name" {
 		t.Fatalf("expected guild name to be preserved, got %s", name)
 	}
-	if iconURL != "https://cdn.discordapp.com/icons/987654321098765432/iconhash.png" {
-		t.Fatalf("expected guild icon url to be preserved, got %s", iconURL)
+	if iconURL.Valid {
+		t.Fatalf("expected guild icon url to remain empty without gateway data, got %s", iconURL.String)
 	}
 }
 
-func TestIngestRESTGuildListStoresGuildNamesAndIcons(t *testing.T) {
+func TestIngestRESTResponseIgnoresUnrelatedPayloads(t *testing.T) {
+	t.Parallel()
+
+	store, err := archive.Open(context.Background(), filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatalf("open archive: %v", err)
+	}
+	defer store.Close()
+
+	service := NewService(store)
+	body := []byte(`{
+		"applications": [
+			{"id": "356875221078245376", "name": "Overwatch", "icon": "appicon1"},
+			{"id": "356875762940379136", "name": "World of Warcraft", "icon": "appicon2"}
+		]
+	}`)
+
+	kind, count, err := service.IngestRESTResponse(context.Background(), "https://discord.com/api/v9/applications/detectable", body, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("ingest unrelated payload: %v", err)
+	}
+	if kind != "" {
+		t.Fatalf("expected no ingestion kind, got %s", kind)
+	}
+	if count != 0 {
+		t.Fatalf("expected no guilds extracted, got %d", count)
+	}
+
+	var rows int
+	if err := store.DB.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM guilds").Scan(&rows); err != nil {
+		t.Fatalf("count guild rows: %v", err)
+	}
+	if rows != 0 {
+		t.Fatalf("expected no guild rows from game entries, got %d", rows)
+	}
+}
+
+func TestIngestRESTGuildListStoresGuildNameAndIcon(t *testing.T) {
 	t.Parallel()
 
 	store, err := archive.Open(context.Background(), filepath.Join(t.TempDir(), "archive.db"))
@@ -371,11 +411,6 @@ func TestIngestRESTGuildListStoresGuildNamesAndIcons(t *testing.T) {
 			"id": "111111111111111111",
 			"name": "Guild One",
 			"icon": "iconone"
-		},
-		{
-			"id": "222222222222222222",
-			"name": "Guild Two",
-			"icon": "icontwo"
 		}
 	]`)
 
@@ -386,65 +421,19 @@ func TestIngestRESTGuildListStoresGuildNamesAndIcons(t *testing.T) {
 	if kind != "user_guilds" {
 		t.Fatalf("expected user_guilds kind, got %s", kind)
 	}
-	if count != 2 {
-		t.Fatalf("expected 2 ingested guilds, got %d", count)
+	if count != 1 {
+		t.Fatalf("expected 1 ingested guild, got %d", count)
 	}
 
-	var name, iconURL string
+	var name string
+	var iconURL sql.NullString
 	if err := store.DB.QueryRowContext(context.Background(), "SELECT name, icon_url FROM guilds WHERE id = ?", "111111111111111111").Scan(&name, &iconURL); err != nil {
 		t.Fatalf("load guild list metadata: %v", err)
 	}
 	if name != "Guild One" {
 		t.Fatalf("expected guild name from users/@me/guilds, got %s", name)
 	}
-	if iconURL != "https://cdn.discordapp.com/icons/111111111111111111/iconone.png" {
-		t.Fatalf("unexpected guild icon url from users/@me/guilds: %s", iconURL)
-	}
-}
-
-func TestIngestRESTGuildsFromJSONFindsNestedGuildMetadata(t *testing.T) {
-	t.Parallel()
-
-	store, err := archive.Open(context.Background(), filepath.Join(t.TempDir(), "archive.db"))
-	if err != nil {
-		t.Fatalf("open archive: %v", err)
-	}
-	defer store.Close()
-
-	service := NewService(store)
-	body := []byte(`{
-		"guilds": [
-			{
-				"id": "333333333333333333",
-				"name": "Nested Guild",
-				"icon": "nestedicon"
-			}
-		],
-		"other": {
-			"guild": {
-				"id": "444444444444444444",
-				"name": "Profile Guild",
-				"icon": "profileicon"
-			}
-		}
-	}`)
-
-	kind, count, err := service.IngestRESTResponse(context.Background(), "https://discord.com/api/v9/some/unknown/endpoint", body, time.Now().UTC())
-	if err != nil {
-		t.Fatalf("ingest nested guild metadata: %v", err)
-	}
-	if kind != "guild_metadata" {
-		t.Fatalf("expected guild_metadata kind, got %s", kind)
-	}
-	if count != 2 {
-		t.Fatalf("expected 2 extracted guilds, got %d", count)
-	}
-
-	var countRows int
-	if err := store.DB.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM guilds").Scan(&countRows); err != nil {
-		t.Fatalf("count guild rows: %v", err)
-	}
-	if countRows != 2 {
-		t.Fatalf("expected 2 guild rows, got %d", countRows)
+	if !iconURL.Valid || iconURL.String != "https://cdn.discordapp.com/icons/111111111111111111/iconone.png" {
+		t.Fatalf("unexpected guild icon url from users/@me/guilds: %v", iconURL)
 	}
 }

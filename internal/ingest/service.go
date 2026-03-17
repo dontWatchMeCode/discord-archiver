@@ -48,7 +48,7 @@ func (s *Service) IngestRESTResponse(ctx context.Context, requestURL string, res
 	}
 
 	if guildID, ok := parseGuildProfileURL(requestURL); ok {
-		count, err := s.IngestRESTGuild(ctx, guildID, responseBody, observedAt)
+		count, err := s.IngestRESTGuildProfile(ctx, guildID, responseBody, observedAt)
 		return "guild_profile", count, err
 	}
 
@@ -60,14 +60,6 @@ func (s *Service) IngestRESTResponse(ctx context.Context, requestURL string, res
 	if _, ok := parseChannelURL(requestURL); ok {
 		count, err := s.IngestRESTChannel(ctx, responseBody, observedAt)
 		return "channel", count, err
-	}
-
-	count, err := s.IngestRESTGuildsFromJSON(ctx, responseBody, observedAt)
-	if err != nil {
-		return "", 0, err
-	}
-	if count > 0 {
-		return "guild_metadata", count, nil
 	}
 
 	return "", 0, nil
@@ -151,6 +143,30 @@ func (s *Service) IngestRESTGuild(ctx context.Context, guildID string, responseB
 	return 1, nil
 }
 
+func (s *Service) IngestRESTGuildProfile(ctx context.Context, guildID string, responseBody []byte, observedAt time.Time) (int, error) {
+	trimmed := strings.TrimSpace(string(responseBody))
+	if trimmed == "" || trimmed == "null" {
+		return 0, nil
+	}
+
+	var guild discord.Guild
+	if err := json.Unmarshal(responseBody, &guild); err != nil {
+		return 0, fmt.Errorf("decode guild profile object: %w", err)
+	}
+
+	guild = discord.Guild{
+		ID:   firstNonEmpty(guild.EffectiveID(), guildID),
+		Name: guild.EffectiveName(),
+	}
+	if guild.ID == "" || guild.Name == "" {
+		return 0, nil
+	}
+	if err := s.upsertGuild(ctx, guild, observedAt); err != nil {
+		return 0, err
+	}
+	return 1, nil
+}
+
 func (s *Service) IngestRESTGuildList(ctx context.Context, responseBody []byte, observedAt time.Time) (int, error) {
 	trimmed := strings.TrimSpace(string(responseBody))
 	if trimmed == "" || trimmed == "null" {
@@ -179,34 +195,65 @@ func (s *Service) IngestRESTGuildList(ctx context.Context, responseBody []byte, 
 	return count, nil
 }
 
-func (s *Service) IngestRESTGuildsFromJSON(ctx context.Context, responseBody []byte, observedAt time.Time) (int, error) {
-	trimmed := strings.TrimSpace(string(responseBody))
+func (s *Service) IngestGatewayPayload(ctx context.Context, payload []byte, observedAt time.Time) (int, error) {
+	trimmed := strings.TrimSpace(string(payload))
 	if trimmed == "" || trimmed == "null" {
 		return 0, nil
 	}
 
-	var payload any
-	if err := json.Unmarshal(responseBody, &payload); err != nil {
+	var envelope discord.GatewayPayload
+	if err := json.Unmarshal(payload, &envelope); err != nil {
+		return 0, fmt.Errorf("decode gateway payload: %w", err)
+	}
+	if envelope.T != "READY" {
 		return 0, nil
 	}
 
-	seen := make(map[string]struct{})
+	var ready discord.ReadyEvent
+	if err := json.Unmarshal(envelope.D, &ready); err != nil {
+		return 0, fmt.Errorf("decode READY payload: %w", err)
+	}
+
+	tx, err := s.archive.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin gateway transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	queries := s.archive.Queries.WithTx(tx)
+	observedAtText := observedAt.UTC().Format(time.RFC3339Nano)
 	count := 0
-	for _, guild := range collectGuilds(payload) {
-		guild.ID = guild.EffectiveID()
-		guild.Name = guild.EffectiveName()
-		guild.Icon = guild.EffectiveIcon()
-		if guild.ID == "" || guild.Name == "" {
-			continue
+
+	for _, guild := range ready.Guilds {
+		guildModel := discord.Guild{
+			ID:         guild.ID,
+			Properties: &guild.Properties,
 		}
-		if _, ok := seen[guild.ID]; ok {
-			continue
-		}
-		seen[guild.ID] = struct{}{}
-		if err := s.upsertGuild(ctx, guild, observedAt); err != nil {
+		if err := s.upsertGuildTx(ctx, queries, guildModel, observedAtText); err != nil {
 			return count, err
 		}
 		count++
+
+		for _, channel := range guild.Channels {
+			channel.GuildID = guild.ID
+			if err := s.upsertChannelTx(ctx, queries, channel, observedAtText); err != nil {
+				return count, err
+			}
+		}
+
+		for _, thread := range guild.Threads {
+			if err := s.upsertChannelTx(ctx, queries, discord.Channel{
+				ID:      thread.ID,
+				GuildID: guild.ID,
+				Name:    thread.Name,
+			}, observedAtText); err != nil {
+				return count, err
+			}
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return count, fmt.Errorf("commit gateway transaction: %w", err)
 	}
 
 	return count, nil
@@ -488,49 +535,6 @@ func parseUserGuildsURL(requestURL string) bool {
 	return userGuildsPath.MatchString(parsed.Path)
 }
 
-func collectGuilds(value any) []discord.Guild {
-	var guilds []discord.Guild
-	collectGuildsInto(value, &guilds)
-	return guilds
-}
-
-func collectGuildsInto(value any, guilds *[]discord.Guild) {
-	switch typed := value.(type) {
-	case map[string]any:
-		if guild, ok := maybeGuildFromMap(typed); ok {
-			*guilds = append(*guilds, guild)
-		}
-		for _, child := range typed {
-			collectGuildsInto(child, guilds)
-		}
-	case []any:
-		for _, child := range typed {
-			collectGuildsInto(child, guilds)
-		}
-	}
-}
-
-func maybeGuildFromMap(value map[string]any) (discord.Guild, bool) {
-	id, _ := value["id"].(string)
-	name, hasName := value["name"].(string)
-	icon, _ := value["icon"].(string)
-	if id != "" && hasName {
-		return discord.Guild{ID: id, Name: name, Icon: icon}, true
-	}
-
-	nested, ok := value["guild"].(map[string]any)
-	if !ok {
-		return discord.Guild{}, false
-	}
-	nestedID, _ := nested["id"].(string)
-	nestedName, nestedHasName := nested["name"].(string)
-	nestedIcon, _ := nested["icon"].(string)
-	if nestedID == "" || !nestedHasName {
-		return discord.Guild{}, false
-	}
-	return discord.Guild{ID: nestedID, Name: nestedName, Icon: nestedIcon}, true
-}
-
 func parseDiscordURL(requestURL string) (*url.URL, bool) {
 	parsed, err := url.Parse(requestURL)
 	if err != nil {
@@ -541,11 +545,20 @@ func parseDiscordURL(requestURL string) (*url.URL, bool) {
 		return nil, false
 	}
 
-	host := strings.ToLower(parsed.Hostname())
-	if host != "discord.com" && host != "www.discord.com" {
+	if !isDiscordRESTHost(parsed.Hostname()) {
 		return nil, false
 	}
 	return parsed, true
+}
+
+func isDiscordRESTHost(host string) bool {
+	host = strings.ToLower(host)
+	for _, suffix := range []string{"discord.com", "discord.gg", "discord.net", "discordapp.com", "discordapp.net"} {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func avatarURL(userID string, avatarHash string) string {

@@ -1,6 +1,7 @@
 package discord
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"time"
@@ -18,10 +19,18 @@ type User struct {
 }
 
 type Guild struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Icon  string `json:"icon"`
-	Guild *Guild `json:"guild"`
+	ID         string           `json:"id"`
+	Name       string           `json:"name"`
+	Icon       string           `json:"icon"`
+	IconHash   string           `json:"icon_hash"`
+	Properties *GuildProperties `json:"properties"`
+	Guild      *Guild           `json:"guild"`
+}
+
+type GuildProperties struct {
+	Name     string `json:"name"`
+	Icon     string `json:"icon"`
+	IconHash string `json:"icon_hash"`
 }
 
 func (g Guild) IconURL() string {
@@ -47,6 +56,9 @@ func (g Guild) EffectiveName() string {
 	if g.Name != "" {
 		return g.Name
 	}
+	if g.Properties != nil && g.Properties.Name != "" {
+		return g.Properties.Name
+	}
 	if g.Guild != nil {
 		return g.Guild.EffectiveName()
 	}
@@ -56,6 +68,17 @@ func (g Guild) EffectiveName() string {
 func (g Guild) EffectiveIcon() string {
 	if g.Icon != "" {
 		return g.Icon
+	}
+	if g.IconHash != "" {
+		return g.IconHash
+	}
+	if g.Properties != nil {
+		if g.Properties.Icon != "" {
+			return g.Properties.Icon
+		}
+		if g.Properties.IconHash != "" {
+			return g.Properties.IconHash
+		}
 	}
 	if g.Guild != nil {
 		return g.Guild.EffectiveIcon()
@@ -103,6 +126,27 @@ type Message struct {
 	Content         string       `json:"content"`
 	Author          User         `json:"author"`
 	Attachments     []Attachment `json:"attachments"`
+}
+
+type GatewayPayload struct {
+	T string          `json:"t"`
+	D json.RawMessage `json:"d"`
+}
+
+type ReadyEvent struct {
+	Guilds []ReadyGuild `json:"guilds"`
+}
+
+type ReadyGuild struct {
+	ID         string          `json:"id"`
+	Properties GuildProperties `json:"properties"`
+	Channels   []Channel       `json:"channels"`
+	Threads    []ReadyThread   `json:"threads"`
+}
+
+type ReadyThread struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 func (m Message) CreatedAt() (time.Time, error) {
