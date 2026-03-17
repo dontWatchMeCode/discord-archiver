@@ -51,6 +51,11 @@ func Open(ctx context.Context, path string) (*Archive, error) {
 		return nil, err
 	}
 
+	if err := migrateAttachmentsMedia(ctx, database); err != nil {
+		database.Close()
+		return nil, err
+	}
+
 	return &Archive{
 		DB:      database,
 		Queries: db.New(database),
@@ -97,6 +102,30 @@ func migrateAttachmentsCanonicalURL(ctx context.Context, database *sql.DB) error
 		WHERE canonical_url IS NULL OR canonical_url = ''
 	`); err != nil {
 		return fmt.Errorf("backfill attachments.canonical_url: %w", err)
+	}
+
+	return nil
+}
+
+func migrateAttachmentsMedia(ctx context.Context, database *sql.DB) error {
+	hasDownloadedAt, err := tableHasColumn(ctx, database, "attachments", "downloaded_at")
+	if err != nil {
+		return fmt.Errorf("inspect attachments.downloaded_at: %w", err)
+	}
+	if !hasDownloadedAt {
+		if _, err := database.ExecContext(ctx, "ALTER TABLE attachments ADD COLUMN downloaded_at TEXT"); err != nil {
+			return fmt.Errorf("add attachments.downloaded_at: %w", err)
+		}
+	}
+
+	hasSha256, err := tableHasColumn(ctx, database, "attachments", "sha256")
+	if err != nil {
+		return fmt.Errorf("inspect attachments.sha256: %w", err)
+	}
+	if !hasSha256 {
+		if _, err := database.ExecContext(ctx, "ALTER TABLE attachments ADD COLUMN sha256 TEXT"); err != nil {
+			return fmt.Errorf("add attachments.sha256: %w", err)
+		}
 	}
 
 	return nil

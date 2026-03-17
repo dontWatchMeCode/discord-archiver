@@ -15,6 +15,9 @@ type Querier interface {
 	GetMessageCount(ctx context.Context) (int64, error)
 	InsertAttachment(ctx context.Context, arg InsertAttachmentParams) error
 	InsertMessageVersion(ctx context.Context, arg InsertMessageVersionParams) error
+	ListAllAttachments(ctx context.Context) ([]Attachment, error)
+	ListDownloadedAttachments(ctx context.Context) ([]Attachment, error)
+	ListPendingAttachments(ctx context.Context) ([]Attachment, error)
 	MarkMessageDeleted(ctx context.Context, arg MarkMessageDeletedParams) error
 	UpsertChannel(ctx context.Context, arg UpsertChannelParams) error
 	UpsertGuild(ctx context.Context, arg UpsertGuildParams) error

@@ -189,6 +189,125 @@ func (q *Queries) InsertMessageVersion(ctx context.Context, arg InsertMessageVer
 	return err
 }
 
+const listAllAttachments = `-- name: ListAllAttachments :many
+SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256
+FROM attachments
+ORDER BY id
+`
+
+func (q *Queries) ListAllAttachments(ctx context.Context) ([]Attachment, error) {
+	rows, err := q.db.QueryContext(ctx, listAllAttachments)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.MessageID,
+			&i.Url,
+			&i.CanonicalUrl,
+			&i.ProxyUrl,
+			&i.Filename,
+			&i.ContentType,
+			&i.DownloadedAt,
+			&i.Sha256,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDownloadedAttachments = `-- name: ListDownloadedAttachments :many
+SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256
+FROM attachments
+WHERE sha256 IS NOT NULL
+ORDER BY id
+`
+
+func (q *Queries) ListDownloadedAttachments(ctx context.Context) ([]Attachment, error) {
+	rows, err := q.db.QueryContext(ctx, listDownloadedAttachments)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.MessageID,
+			&i.Url,
+			&i.CanonicalUrl,
+			&i.ProxyUrl,
+			&i.Filename,
+			&i.ContentType,
+			&i.DownloadedAt,
+			&i.Sha256,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingAttachments = `-- name: ListPendingAttachments :many
+SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256
+FROM attachments
+WHERE downloaded_at IS NULL
+ORDER BY id
+`
+
+func (q *Queries) ListPendingAttachments(ctx context.Context) ([]Attachment, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingAttachments)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.MessageID,
+			&i.Url,
+			&i.CanonicalUrl,
+			&i.ProxyUrl,
+			&i.Filename,
+			&i.ContentType,
+			&i.DownloadedAt,
+			&i.Sha256,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markMessageDeleted = `-- name: MarkMessageDeleted :exec
 UPDATE messages
 SET deleted_at = ?, last_seen_at = ?

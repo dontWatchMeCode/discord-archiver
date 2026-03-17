@@ -50,7 +50,9 @@ CREATE TABLE IF NOT EXISTS attachments (
     canonical_url TEXT NOT NULL,
     proxy_url TEXT,
     filename TEXT,
-    content_type TEXT
+    content_type TEXT,
+    downloaded_at TEXT,
+    sha256 TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_channel_created

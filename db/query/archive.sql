@@ -100,3 +100,20 @@ JOIN message_versions mv ON mv.id = (
 WHERE m.channel_id = ?
 ORDER BY m.created_at DESC
 LIMIT ?;
+
+-- name: ListPendingAttachments :many
+SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256
+FROM attachments
+WHERE downloaded_at IS NULL
+ORDER BY id;
+
+-- name: ListDownloadedAttachments :many
+SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256
+FROM attachments
+WHERE sha256 IS NOT NULL
+ORDER BY id;
+
+-- name: ListAllAttachments :many
+SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256
+FROM attachments
+ORDER BY id;

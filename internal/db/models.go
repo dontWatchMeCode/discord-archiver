@@ -16,6 +16,8 @@ type Attachment struct {
 	ProxyUrl     sql.NullString `json:"proxy_url"`
 	Filename     sql.NullString `json:"filename"`
 	ContentType  sql.NullString `json:"content_type"`
+	DownloadedAt sql.NullString `json:"downloaded_at"`
+	Sha256       sql.NullString `json:"sha256"`
 }
 
 type Channel struct {
