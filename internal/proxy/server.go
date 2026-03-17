@@ -35,7 +35,7 @@ func NewServer(listen string, logger *slog.Logger, ingester *ingest.Service, ver
 			return resp
 		}
 
-		if !isDiscordMessagesResponse(resp.Request) {
+		if !isDiscordJSONResponse(resp.Request) {
 			return resp
 		}
 
@@ -54,14 +54,14 @@ func NewServer(listen string, logger *slog.Logger, ingester *ingest.Service, ver
 			return resp
 		}
 
-		count, err := ingester.IngestRESTMessages(context.Background(), resp.Request.URL.String(), body, time.Now().UTC())
+		kind, count, err := ingester.IngestRESTResponse(context.Background(), resp.Request.URL.String(), body, time.Now().UTC())
 		if err != nil {
-			logger.Error("ingest messages", "error", err, "url", resp.Request.URL.String())
+			logger.Error("ingest discord response", "error", err, "url", resp.Request.URL.String())
 			return resp
 		}
 
 		if count > 0 {
-			logger.Info("archived messages", "count", count, "url", resp.Request.URL.String())
+			logger.Info("archived discord data", "kind", kind, "count", count, "url", resp.Request.URL.String())
 		}
 
 		return resp
@@ -79,7 +79,7 @@ func (s *Server) ListenAndServe() error {
 	return http.ListenAndServe(s.listen, s.proxy)
 }
 
-func isDiscordMessagesResponse(req *http.Request) bool {
+func isDiscordJSONResponse(req *http.Request) bool {
 	if req == nil || req.URL == nil {
 		return false
 	}
@@ -91,5 +91,5 @@ func isDiscordMessagesResponse(req *http.Request) bool {
 		return false
 	}
 	path := req.URL.Path
-	return strings.HasPrefix(path, "/api/v") && strings.Contains(path, "/channels/") && strings.HasSuffix(path, "/messages")
+	return strings.HasPrefix(path, "/api/v")
 }

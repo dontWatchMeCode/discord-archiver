@@ -16,7 +16,6 @@ type Attachment struct {
 	ProxyUrl     sql.NullString `json:"proxy_url"`
 	Filename     sql.NullString `json:"filename"`
 	ContentType  sql.NullString `json:"content_type"`
-	IF           interface{}    `json:"IF"`
 }
 
 type Channel struct {

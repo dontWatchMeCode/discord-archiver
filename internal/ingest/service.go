@@ -17,6 +17,11 @@ import (
 )
 
 var channelMessagesPath = regexp.MustCompile(`^/api/v[0-9]+/channels/([0-9]+)/messages$`)
+var guildChannelsPath = regexp.MustCompile(`^/api/v[0-9]+/guilds/([0-9]+)/channels$`)
+var guildPath = regexp.MustCompile(`^/api/v[0-9]+/guilds/([0-9]+)$`)
+var guildProfilePath = regexp.MustCompile(`^/api/v[0-9]+/guilds/([0-9]+)/profile$`)
+var userGuildsPath = regexp.MustCompile(`^/api/v[0-9]+/users/@me/guilds$`)
+var channelPath = regexp.MustCompile(`^/api/v[0-9]+/channels/([0-9]+)$`)
 
 type Service struct {
 	archive *archive.Archive
@@ -26,12 +31,57 @@ func NewService(archive *archive.Archive) *Service {
 	return &Service{archive: archive}
 }
 
+func (s *Service) IngestRESTResponse(ctx context.Context, requestURL string, responseBody []byte, observedAt time.Time) (string, int, error) {
+	if channelID, ok := parseChannelMessagesURL(requestURL); ok {
+		count, err := s.ingestRESTMessagesForChannel(ctx, channelID, responseBody, observedAt)
+		return "messages", count, err
+	}
+
+	if guildID, ok := parseGuildChannelsURL(requestURL); ok {
+		count, err := s.IngestRESTGuildChannels(ctx, guildID, responseBody, observedAt)
+		return "guild_channels", count, err
+	}
+
+	if guildID, ok := parseGuildURL(requestURL); ok {
+		count, err := s.IngestRESTGuild(ctx, guildID, responseBody, observedAt)
+		return "guild", count, err
+	}
+
+	if guildID, ok := parseGuildProfileURL(requestURL); ok {
+		count, err := s.IngestRESTGuild(ctx, guildID, responseBody, observedAt)
+		return "guild_profile", count, err
+	}
+
+	if parseUserGuildsURL(requestURL) {
+		count, err := s.IngestRESTGuildList(ctx, responseBody, observedAt)
+		return "user_guilds", count, err
+	}
+
+	if _, ok := parseChannelURL(requestURL); ok {
+		count, err := s.IngestRESTChannel(ctx, responseBody, observedAt)
+		return "channel", count, err
+	}
+
+	count, err := s.IngestRESTGuildsFromJSON(ctx, responseBody, observedAt)
+	if err != nil {
+		return "", 0, err
+	}
+	if count > 0 {
+		return "guild_metadata", count, nil
+	}
+
+	return "", 0, nil
+}
+
 func (s *Service) IngestRESTMessages(ctx context.Context, requestURL string, responseBody []byte, observedAt time.Time) (int, error) {
 	channelID, ok := parseChannelMessagesURL(requestURL)
 	if !ok {
 		return 0, fmt.Errorf("unsupported message endpoint: %s", requestURL)
 	}
+	return s.ingestRESTMessagesForChannel(ctx, channelID, responseBody, observedAt)
+}
 
+func (s *Service) ingestRESTMessagesForChannel(ctx context.Context, channelID string, responseBody []byte, observedAt time.Time) (int, error) {
 	trimmed := strings.TrimSpace(string(responseBody))
 	if trimmed == "" || trimmed == "null" {
 		return 0, nil
@@ -76,6 +126,139 @@ func (s *Service) IngestRESTMessages(ctx context.Context, requestURL string, res
 	return count, nil
 }
 
+func (s *Service) IngestRESTGuild(ctx context.Context, guildID string, responseBody []byte, observedAt time.Time) (int, error) {
+	trimmed := strings.TrimSpace(string(responseBody))
+	if trimmed == "" || trimmed == "null" {
+		return 0, nil
+	}
+
+	var guild discord.Guild
+	if err := json.Unmarshal(responseBody, &guild); err != nil {
+		return 0, fmt.Errorf("decode guild object: %w", err)
+	}
+	if guild.ID == "" {
+		guild.ID = guildID
+	}
+	guild.ID = firstNonEmpty(guild.EffectiveID(), guildID)
+	if guild.ID == "" {
+		return 0, nil
+	}
+	guild.Name = guild.EffectiveName()
+	guild.Icon = guild.EffectiveIcon()
+	if err := s.upsertGuild(ctx, guild, observedAt); err != nil {
+		return 0, err
+	}
+	return 1, nil
+}
+
+func (s *Service) IngestRESTGuildList(ctx context.Context, responseBody []byte, observedAt time.Time) (int, error) {
+	trimmed := strings.TrimSpace(string(responseBody))
+	if trimmed == "" || trimmed == "null" {
+		return 0, nil
+	}
+
+	var guilds []discord.Guild
+	if err := json.Unmarshal(responseBody, &guilds); err != nil {
+		return 0, fmt.Errorf("decode guild list: %w", err)
+	}
+
+	count := 0
+	for _, guild := range guilds {
+		guild.ID = guild.EffectiveID()
+		guild.Name = guild.EffectiveName()
+		guild.Icon = guild.EffectiveIcon()
+		if guild.ID == "" {
+			continue
+		}
+		if err := s.upsertGuild(ctx, guild, observedAt); err != nil {
+			return count, err
+		}
+		count++
+	}
+
+	return count, nil
+}
+
+func (s *Service) IngestRESTGuildsFromJSON(ctx context.Context, responseBody []byte, observedAt time.Time) (int, error) {
+	trimmed := strings.TrimSpace(string(responseBody))
+	if trimmed == "" || trimmed == "null" {
+		return 0, nil
+	}
+
+	var payload any
+	if err := json.Unmarshal(responseBody, &payload); err != nil {
+		return 0, nil
+	}
+
+	seen := make(map[string]struct{})
+	count := 0
+	for _, guild := range collectGuilds(payload) {
+		guild.ID = guild.EffectiveID()
+		guild.Name = guild.EffectiveName()
+		guild.Icon = guild.EffectiveIcon()
+		if guild.ID == "" || guild.Name == "" {
+			continue
+		}
+		if _, ok := seen[guild.ID]; ok {
+			continue
+		}
+		seen[guild.ID] = struct{}{}
+		if err := s.upsertGuild(ctx, guild, observedAt); err != nil {
+			return count, err
+		}
+		count++
+	}
+
+	return count, nil
+}
+
+func (s *Service) IngestRESTGuildChannels(ctx context.Context, guildID string, responseBody []byte, observedAt time.Time) (int, error) {
+	trimmed := strings.TrimSpace(string(responseBody))
+	if trimmed == "" || trimmed == "null" {
+		return 0, nil
+	}
+
+	var channels []discord.Channel
+	if err := json.Unmarshal(responseBody, &channels); err != nil {
+		return 0, fmt.Errorf("decode guild channels: %w", err)
+	}
+
+	count := 0
+	for _, channel := range channels {
+		if channel.ID == "" {
+			continue
+		}
+		if channel.GuildID == "" {
+			channel.GuildID = guildID
+		}
+		if err := s.upsertChannel(ctx, channel, observedAt); err != nil {
+			return count, err
+		}
+		count++
+	}
+
+	return count, nil
+}
+
+func (s *Service) IngestRESTChannel(ctx context.Context, responseBody []byte, observedAt time.Time) (int, error) {
+	trimmed := strings.TrimSpace(string(responseBody))
+	if trimmed == "" || trimmed == "null" {
+		return 0, nil
+	}
+
+	var channel discord.Channel
+	if err := json.Unmarshal(responseBody, &channel); err != nil {
+		return 0, fmt.Errorf("decode channel object: %w", err)
+	}
+	if channel.ID == "" {
+		return 0, nil
+	}
+	if err := s.upsertChannel(ctx, channel, observedAt); err != nil {
+		return 0, err
+	}
+	return 1, nil
+}
+
 func (s *Service) ingestMessage(ctx context.Context, message discord.Message, observedAt time.Time) error {
 	createdAt, err := message.CreatedAt()
 	if err != nil {
@@ -92,25 +275,13 @@ func (s *Service) ingestMessage(ctx context.Context, message discord.Message, ob
 	observedAtText := observedAt.UTC().Format(time.RFC3339Nano)
 
 	if message.GuildID != "" {
-		if err := queries.UpsertGuild(ctx, db.UpsertGuildParams{
-			ID:        message.GuildID,
-			Name:      nullString(""),
-			IconUrl:   nullString(""),
-			UpdatedAt: observedAtText,
-		}); err != nil {
-			return fmt.Errorf("upsert guild: %w", err)
+		if err := s.upsertGuildTx(ctx, queries, discord.Guild{ID: message.GuildID}, observedAtText); err != nil {
+			return err
 		}
 	}
 
-	if err := queries.UpsertChannel(ctx, db.UpsertChannelParams{
-		ID:        message.ChannelID,
-		GuildID:   nullString(message.GuildID),
-		Name:      nullString(""),
-		Type:      sql.NullInt64{},
-		Topic:     sql.NullString{},
-		UpdatedAt: observedAtText,
-	}); err != nil {
-		return fmt.Errorf("upsert channel: %w", err)
+	if err := s.upsertChannelTx(ctx, queries, discord.Channel{ID: message.ChannelID, GuildID: message.GuildID}, observedAtText); err != nil {
+		return err
 	}
 
 	avatarURL := avatarURL(message.Author.ID, message.Author.Avatar)
@@ -179,6 +350,48 @@ func (s *Service) ingestMessage(ctx context.Context, message discord.Message, ob
 	return nil
 }
 
+func (s *Service) upsertGuild(ctx context.Context, guild discord.Guild, observedAt time.Time) error {
+	return s.upsertGuildTx(ctx, s.archive.Queries, guild, observedAt.UTC().Format(time.RFC3339Nano))
+}
+
+func (s *Service) upsertGuildTx(ctx context.Context, queries *db.Queries, guild discord.Guild, observedAtText string) error {
+	if guild.ID == "" {
+		return nil
+	}
+	if err := queries.UpsertGuild(ctx, db.UpsertGuildParams{
+		ID:        guild.EffectiveID(),
+		Name:      nullString(guild.EffectiveName()),
+		IconUrl:   nullString(guild.IconURL()),
+		UpdatedAt: observedAtText,
+	}); err != nil {
+		return fmt.Errorf("upsert guild: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) upsertChannel(ctx context.Context, channel discord.Channel, observedAt time.Time) error {
+	return s.upsertChannelTx(ctx, s.archive.Queries, channel, observedAt.UTC().Format(time.RFC3339Nano))
+}
+
+func (s *Service) upsertChannelTx(ctx context.Context, queries *db.Queries, channel discord.Channel, observedAtText string) error {
+	if channel.GuildID != "" {
+		if err := s.upsertGuildTx(ctx, queries, discord.Guild{ID: channel.GuildID}, observedAtText); err != nil {
+			return err
+		}
+	}
+	if err := queries.UpsertChannel(ctx, db.UpsertChannelParams{
+		ID:        channel.ID,
+		GuildID:   nullString(channel.GuildID),
+		Name:      nullString(channel.Name),
+		Type:      sql.NullInt64{Int64: channel.Type, Valid: true},
+		Topic:     nullString(channel.Topic),
+		UpdatedAt: observedAtText,
+	}); err != nil {
+		return fmt.Errorf("upsert channel: %w", err)
+	}
+	return nil
+}
+
 func insertVersionIfChanged(ctx context.Context, queries *db.Queries, message discord.Message, observedAtText string, rawJSON string) error {
 	latest, err := queries.GetLatestMessageVersion(ctx, message.ID)
 	if err == nil {
@@ -203,17 +416,8 @@ func insertVersionIfChanged(ctx context.Context, queries *db.Queries, message di
 }
 
 func parseChannelMessagesURL(requestURL string) (string, bool) {
-	parsed, err := url.Parse(requestURL)
-	if err != nil {
-		return "", false
-	}
-
-	if !strings.EqualFold(parsed.Scheme, "https") {
-		return "", false
-	}
-
-	host := strings.ToLower(parsed.Hostname())
-	if host != "discord.com" && host != "www.discord.com" {
+	parsed, ok := parseDiscordURL(requestURL)
+	if !ok {
 		return "", false
 	}
 
@@ -222,6 +426,126 @@ func parseChannelMessagesURL(requestURL string) (string, bool) {
 		return "", false
 	}
 	return match[1], true
+}
+
+func parseGuildChannelsURL(requestURL string) (string, bool) {
+	parsed, ok := parseDiscordURL(requestURL)
+	if !ok {
+		return "", false
+	}
+
+	match := guildChannelsPath.FindStringSubmatch(parsed.Path)
+	if len(match) != 2 {
+		return "", false
+	}
+	return match[1], true
+}
+
+func parseGuildURL(requestURL string) (string, bool) {
+	parsed, ok := parseDiscordURL(requestURL)
+	if !ok {
+		return "", false
+	}
+
+	match := guildPath.FindStringSubmatch(parsed.Path)
+	if len(match) != 2 {
+		return "", false
+	}
+	return match[1], true
+}
+
+func parseGuildProfileURL(requestURL string) (string, bool) {
+	parsed, ok := parseDiscordURL(requestURL)
+	if !ok {
+		return "", false
+	}
+
+	match := guildProfilePath.FindStringSubmatch(parsed.Path)
+	if len(match) != 2 {
+		return "", false
+	}
+	return match[1], true
+}
+
+func parseChannelURL(requestURL string) (string, bool) {
+	parsed, ok := parseDiscordURL(requestURL)
+	if !ok {
+		return "", false
+	}
+
+	match := channelPath.FindStringSubmatch(parsed.Path)
+	if len(match) != 2 {
+		return "", false
+	}
+	return match[1], true
+}
+
+func parseUserGuildsURL(requestURL string) bool {
+	parsed, ok := parseDiscordURL(requestURL)
+	if !ok {
+		return false
+	}
+	return userGuildsPath.MatchString(parsed.Path)
+}
+
+func collectGuilds(value any) []discord.Guild {
+	var guilds []discord.Guild
+	collectGuildsInto(value, &guilds)
+	return guilds
+}
+
+func collectGuildsInto(value any, guilds *[]discord.Guild) {
+	switch typed := value.(type) {
+	case map[string]any:
+		if guild, ok := maybeGuildFromMap(typed); ok {
+			*guilds = append(*guilds, guild)
+		}
+		for _, child := range typed {
+			collectGuildsInto(child, guilds)
+		}
+	case []any:
+		for _, child := range typed {
+			collectGuildsInto(child, guilds)
+		}
+	}
+}
+
+func maybeGuildFromMap(value map[string]any) (discord.Guild, bool) {
+	id, _ := value["id"].(string)
+	name, hasName := value["name"].(string)
+	icon, _ := value["icon"].(string)
+	if id != "" && hasName {
+		return discord.Guild{ID: id, Name: name, Icon: icon}, true
+	}
+
+	nested, ok := value["guild"].(map[string]any)
+	if !ok {
+		return discord.Guild{}, false
+	}
+	nestedID, _ := nested["id"].(string)
+	nestedName, nestedHasName := nested["name"].(string)
+	nestedIcon, _ := nested["icon"].(string)
+	if nestedID == "" || !nestedHasName {
+		return discord.Guild{}, false
+	}
+	return discord.Guild{ID: nestedID, Name: nestedName, Icon: nestedIcon}, true
+}
+
+func parseDiscordURL(requestURL string) (*url.URL, bool) {
+	parsed, err := url.Parse(requestURL)
+	if err != nil {
+		return nil, false
+	}
+
+	if !strings.EqualFold(parsed.Scheme, "https") {
+		return nil, false
+	}
+
+	host := strings.ToLower(parsed.Hostname())
+	if host != "discord.com" && host != "www.discord.com" {
+		return nil, false
+	}
+	return parsed, true
 }
 
 func avatarURL(userID string, avatarHash string) string {
@@ -250,4 +574,13 @@ func boolToInt64(value bool) int64 {
 		return 1
 	}
 	return 0
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }

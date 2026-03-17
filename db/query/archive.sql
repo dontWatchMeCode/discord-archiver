@@ -2,28 +2,28 @@
 INSERT INTO guilds (id, name, icon_url, updated_at)
 VALUES (?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
-    name = excluded.name,
-    icon_url = excluded.icon_url,
+    name = COALESCE(excluded.name, guilds.name),
+    icon_url = COALESCE(excluded.icon_url, guilds.icon_url),
     updated_at = excluded.updated_at;
 
 -- name: UpsertChannel :exec
 INSERT INTO channels (id, guild_id, name, type, topic, updated_at)
 VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
-    guild_id = excluded.guild_id,
-    name = excluded.name,
-    type = excluded.type,
-    topic = excluded.topic,
+    guild_id = COALESCE(excluded.guild_id, channels.guild_id),
+    name = COALESCE(excluded.name, channels.name),
+    type = COALESCE(excluded.type, channels.type),
+    topic = COALESCE(excluded.topic, channels.topic),
     updated_at = excluded.updated_at;
 
 -- name: UpsertUser :exec
 INSERT INTO users (id, username, global_name, discriminator, avatar_url, is_bot, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
-    username = excluded.username,
-    global_name = excluded.global_name,
-    discriminator = excluded.discriminator,
-    avatar_url = excluded.avatar_url,
+    username = COALESCE(excluded.username, users.username),
+    global_name = COALESCE(excluded.global_name, users.global_name),
+    discriminator = COALESCE(excluded.discriminator, users.discriminator),
+    avatar_url = COALESCE(excluded.avatar_url, users.avatar_url),
     is_bot = excluded.is_bot,
     updated_at = excluded.updated_at;
 

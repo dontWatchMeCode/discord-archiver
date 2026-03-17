@@ -17,6 +17,60 @@ type User struct {
 	Bot           bool   `json:"bot"`
 }
 
+type Guild struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Icon  string `json:"icon"`
+	Guild *Guild `json:"guild"`
+}
+
+func (g Guild) IconURL() string {
+	id := g.EffectiveID()
+	icon := g.EffectiveIcon()
+	if id == "" || icon == "" {
+		return ""
+	}
+	return fmt.Sprintf("https://cdn.discordapp.com/icons/%s/%s.png", id, icon)
+}
+
+func (g Guild) EffectiveID() string {
+	if g.ID != "" {
+		return g.ID
+	}
+	if g.Guild != nil {
+		return g.Guild.EffectiveID()
+	}
+	return ""
+}
+
+func (g Guild) EffectiveName() string {
+	if g.Name != "" {
+		return g.Name
+	}
+	if g.Guild != nil {
+		return g.Guild.EffectiveName()
+	}
+	return ""
+}
+
+func (g Guild) EffectiveIcon() string {
+	if g.Icon != "" {
+		return g.Icon
+	}
+	if g.Guild != nil {
+		return g.Guild.EffectiveIcon()
+	}
+	return ""
+}
+
+type Channel struct {
+	ID      string `json:"id"`
+	GuildID string `json:"guild_id"`
+	Name    string `json:"name"`
+	Type    int64  `json:"type"`
+	Topic   string `json:"topic"`
+}
+
 type Attachment struct {
 	ID          string `json:"id"`
 	Filename    string `json:"filename"`
