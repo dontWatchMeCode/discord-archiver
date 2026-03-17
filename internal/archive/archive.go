@@ -46,6 +46,11 @@ func Open(ctx context.Context, path string) (*Archive, error) {
 		return nil, err
 	}
 
+	if err := migrateAttachmentsCanonicalURL(ctx, database); err != nil {
+		database.Close()
+		return nil, err
+	}
+
 	return &Archive{
 		DB:      database,
 		Queries: db.New(database),
@@ -69,6 +74,63 @@ func applySchema(ctx context.Context, database *sql.DB) error {
 		return fmt.Errorf("apply schema: %w", err)
 	}
 	return nil
+}
+
+func migrateAttachmentsCanonicalURL(ctx context.Context, database *sql.DB) error {
+	hasColumn, err := tableHasColumn(ctx, database, "attachments", "canonical_url")
+	if err != nil {
+		return fmt.Errorf("inspect attachments schema: %w", err)
+	}
+
+	if !hasColumn {
+		if _, err := database.ExecContext(ctx, "ALTER TABLE attachments ADD COLUMN canonical_url TEXT"); err != nil {
+			return fmt.Errorf("add attachments.canonical_url column: %w", err)
+		}
+	}
+
+	if _, err := database.ExecContext(ctx, `
+		UPDATE attachments
+		SET canonical_url = CASE
+			WHEN instr(url, '?') > 0 THEN substr(url, 1, instr(url, '?') - 1)
+			ELSE url
+		END
+		WHERE canonical_url IS NULL OR canonical_url = ''
+	`); err != nil {
+		return fmt.Errorf("backfill attachments.canonical_url: %w", err)
+	}
+
+	return nil
+}
+
+func tableHasColumn(ctx context.Context, database *sql.DB, tableName string, columnName string) (bool, error) {
+	rows, err := database.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", tableName))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			cid        int
+			name       string
+			columnType string
+			notNull    int
+			defaultVal sql.NullString
+			pk         int
+		)
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultVal, &pk); err != nil {
+			return false, err
+		}
+		if name == columnName {
+			return true, nil
+		}
+	}
+
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+
+	return false, nil
 }
 
 func ensureParentDir(path string) error {

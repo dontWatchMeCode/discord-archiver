@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"io"
 	"log/slog"
 	"net/http"
@@ -20,10 +21,15 @@ type Server struct {
 	listen string
 }
 
-func NewServer(listen string, logger *slog.Logger, ingester *ingest.Service, verbose bool) *Server {
+func NewServer(listen string, logger *slog.Logger, ingester *ingest.Service, verbose bool, ca tls.Certificate) *Server {
 	proxyServer := goproxy.NewProxyHttpServer()
 	proxyServer.Verbose = verbose
-	proxyServer.OnRequest().HandleConnect(goproxy.AlwaysMitm)
+	proxyServer.OnRequest().HandleConnectFunc(func(host string, ctx *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
+		return &goproxy.ConnectAction{
+			Action:    goproxy.ConnectMitm,
+			TLSConfig: goproxy.TLSConfigFromCA(&ca),
+		}, host
+	})
 	proxyServer.OnResponse().DoFunc(func(resp *http.Response, ctx *goproxy.ProxyCtx) *http.Response {
 		if resp == nil || resp.Request == nil || resp.Body == nil {
 			return resp

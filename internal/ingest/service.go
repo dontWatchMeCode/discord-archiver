@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -15,7 +16,7 @@ import (
 	"github.com/Roachbones/discordless/discordless-go/internal/discord"
 )
 
-var channelMessagesPath = regexp.MustCompile(`^https://discord\.com/api/v[0-9]+/channels/([0-9]+)/messages(?:\?.*)?$`)
+var channelMessagesPath = regexp.MustCompile(`^/api/v[0-9]+/channels/([0-9]+)/messages$`)
 
 type Service struct {
 	archive *archive.Archive
@@ -154,13 +155,18 @@ func (s *Service) ingestMessage(ctx context.Context, message discord.Message, ob
 		if attachment.ID == "" || attachment.URL == "" {
 			continue
 		}
+		canonicalURL := attachment.CanonicalURL()
+		if canonicalURL == "" {
+			canonicalURL = attachment.URL
+		}
 		if err := queries.InsertAttachment(ctx, db.InsertAttachmentParams{
-			ID:          attachment.ID,
-			MessageID:   message.ID,
-			Url:         attachment.URL,
-			ProxyUrl:    nullString(attachment.ProxyURL),
-			Filename:    nullString(attachment.Filename),
-			ContentType: nullString(attachment.ContentType),
+			ID:           attachment.ID,
+			MessageID:    message.ID,
+			Url:          attachment.URL,
+			CanonicalUrl: canonicalURL,
+			ProxyUrl:     nullString(attachment.ProxyURL),
+			Filename:     nullString(attachment.Filename),
+			ContentType:  nullString(attachment.ContentType),
 		}); err != nil {
 			return fmt.Errorf("insert attachment: %w", err)
 		}
@@ -197,7 +203,21 @@ func insertVersionIfChanged(ctx context.Context, queries *db.Queries, message di
 }
 
 func parseChannelMessagesURL(requestURL string) (string, bool) {
-	match := channelMessagesPath.FindStringSubmatch(requestURL)
+	parsed, err := url.Parse(requestURL)
+	if err != nil {
+		return "", false
+	}
+
+	if !strings.EqualFold(parsed.Scheme, "https") {
+		return "", false
+	}
+
+	host := strings.ToLower(parsed.Hostname())
+	if host != "discord.com" && host != "www.discord.com" {
+		return "", false
+	}
+
+	match := channelMessagesPath.FindStringSubmatch(parsed.Path)
 	if len(match) != 2 {
 		return "", false
 	}

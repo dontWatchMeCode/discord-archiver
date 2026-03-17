@@ -2,6 +2,7 @@ package discord
 
 import (
 	"fmt"
+	"net/url"
 	"time"
 )
 
@@ -22,6 +23,21 @@ type Attachment struct {
 	URL         string `json:"url"`
 	ProxyURL    string `json:"proxy_url"`
 	ContentType string `json:"content_type"`
+}
+
+func (a Attachment) CanonicalURL() string {
+	if a.URL == "" {
+		return ""
+	}
+
+	parsed, err := url.Parse(a.URL)
+	if err != nil {
+		return a.URL
+	}
+
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	return parsed.String()
 }
 
 type Message struct {

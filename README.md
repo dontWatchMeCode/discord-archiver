@@ -23,6 +23,25 @@ go run ./cmd/discordless-proxy --listen :8080 --db ~/.local/share/discordless-go
 
 Then point Discord at the proxy and browse channels. Message history responses will be stored in SQLite.
 
+On first startup, the proxy also generates a local MITM root CA next to the database:
+
+- `ca.crt`
+- `ca.key`
+
+If those files already exist, they are reused. If only one exists, startup fails so trust does not silently break.
+
+You must trust `ca.crt` in the relevant client trust stores before Discord will accept the proxy certificate.
+
+On Linux, that often means both the system trust store and the NSS database used by Chromium/Electron apps:
+
+```bash
+sudo cp ~/.local/share/discordless-go/ca.crt /usr/local/share/ca-certificates/discordless-go.crt
+sudo update-ca-certificates
+certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n discordless-go -i ~/.local/share/discordless-go/ca.crt
+```
+
+`certutil` is usually provided by `libnss3-tools`.
+
 ## Regenerate sqlc code
 
 ```bash

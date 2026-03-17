@@ -9,12 +9,14 @@ import (
 )
 
 type Attachment struct {
-	ID          string         `json:"id"`
-	MessageID   string         `json:"message_id"`
-	Url         string         `json:"url"`
-	ProxyUrl    sql.NullString `json:"proxy_url"`
-	Filename    sql.NullString `json:"filename"`
-	ContentType sql.NullString `json:"content_type"`
+	ID           string         `json:"id"`
+	MessageID    string         `json:"message_id"`
+	Url          string         `json:"url"`
+	CanonicalUrl string         `json:"canonical_url"`
+	ProxyUrl     sql.NullString `json:"proxy_url"`
+	Filename     sql.NullString `json:"filename"`
+	ContentType  sql.NullString `json:"content_type"`
+	IF           interface{}    `json:"IF"`
 }
 
 type Channel struct {

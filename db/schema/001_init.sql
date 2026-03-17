@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS attachments (
     id TEXT PRIMARY KEY,
     message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
     url TEXT NOT NULL,
+    canonical_url TEXT NOT NULL,
     proxy_url TEXT,
     filename TEXT,
     content_type TEXT
@@ -61,3 +62,6 @@ ON message_versions(message_id, observed_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_attachments_message
 ON attachments(message_id);
+
+CREATE INDEX IF NOT EXISTS idx_attachments_canonical_url
+ON attachments(canonical_url);

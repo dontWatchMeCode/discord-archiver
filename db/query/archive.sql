@@ -60,11 +60,12 @@ DELETE FROM attachments
 WHERE message_id = ?;
 
 -- name: InsertAttachment :exec
-INSERT INTO attachments (id, message_id, url, proxy_url, filename, content_type)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO attachments (id, message_id, url, canonical_url, proxy_url, filename, content_type)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
     message_id = excluded.message_id,
     url = excluded.url,
+    canonical_url = excluded.canonical_url,
     proxy_url = excluded.proxy_url,
     filename = excluded.filename,
     content_type = excluded.content_type;
