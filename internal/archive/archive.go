@@ -128,6 +128,26 @@ func migrateAttachmentsMedia(ctx context.Context, database *sql.DB) error {
 		}
 	}
 
+	hasLastSeenAt, err := tableHasColumn(ctx, database, "attachments", "last_seen_at")
+	if err != nil {
+		return fmt.Errorf("inspect attachments.last_seen_at: %w", err)
+	}
+	if !hasLastSeenAt {
+		if _, err := database.ExecContext(ctx, "ALTER TABLE attachments ADD COLUMN last_seen_at TEXT"); err != nil {
+			return fmt.Errorf("add attachments.last_seen_at: %w", err)
+		}
+	}
+
+	hasDownloadAttemptedAt, err := tableHasColumn(ctx, database, "attachments", "download_attempted_at")
+	if err != nil {
+		return fmt.Errorf("inspect attachments.download_attempted_at: %w", err)
+	}
+	if !hasDownloadAttemptedAt {
+		if _, err := database.ExecContext(ctx, "ALTER TABLE attachments ADD COLUMN download_attempted_at TEXT"); err != nil {
+			return fmt.Errorf("add attachments.download_attempted_at: %w", err)
+		}
+	}
+
 	return nil
 }
 

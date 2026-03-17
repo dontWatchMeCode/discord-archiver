@@ -59,15 +59,16 @@ DELETE FROM attachments
 WHERE message_id = ?;
 
 -- name: InsertAttachment :exec
-INSERT INTO attachments (id, message_id, url, canonical_url, proxy_url, filename, content_type)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO attachments (id, message_id, url, canonical_url, proxy_url, filename, content_type, last_seen_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
     message_id = excluded.message_id,
     url = excluded.url,
     canonical_url = excluded.canonical_url,
     proxy_url = excluded.proxy_url,
     filename = excluded.filename,
-    content_type = excluded.content_type;
+    content_type = excluded.content_type,
+    last_seen_at = excluded.last_seen_at;
 
 -- name: MarkMessageDeleted :exec
 UPDATE messages
@@ -102,18 +103,24 @@ ORDER BY m.created_at DESC
 LIMIT ?;
 
 -- name: ListPendingAttachments :many
-SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256
+SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256, last_seen_at, download_attempted_at
 FROM attachments
 WHERE downloaded_at IS NULL
+  AND (download_attempted_at IS NULL OR download_attempted_at < last_seen_at)
 ORDER BY id;
 
 -- name: ListDownloadedAttachments :many
-SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256
+SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256, last_seen_at, download_attempted_at
 FROM attachments
 WHERE sha256 IS NOT NULL
 ORDER BY id;
 
 -- name: ListAllAttachments :many
-SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256
+SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256, last_seen_at, download_attempted_at
 FROM attachments
 ORDER BY id;
+
+-- name: MarkDownloadAttempted :exec
+UPDATE attachments
+SET download_attempted_at = ?
+WHERE id = ?;

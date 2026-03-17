@@ -131,15 +131,16 @@ func (q *Queries) GetMessageCount(ctx context.Context) (int64, error) {
 }
 
 const insertAttachment = `-- name: InsertAttachment :exec
-INSERT INTO attachments (id, message_id, url, canonical_url, proxy_url, filename, content_type)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO attachments (id, message_id, url, canonical_url, proxy_url, filename, content_type, last_seen_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
     message_id = excluded.message_id,
     url = excluded.url,
     canonical_url = excluded.canonical_url,
     proxy_url = excluded.proxy_url,
     filename = excluded.filename,
-    content_type = excluded.content_type
+    content_type = excluded.content_type,
+    last_seen_at = excluded.last_seen_at
 `
 
 type InsertAttachmentParams struct {
@@ -150,6 +151,7 @@ type InsertAttachmentParams struct {
 	ProxyUrl     sql.NullString `json:"proxy_url"`
 	Filename     sql.NullString `json:"filename"`
 	ContentType  sql.NullString `json:"content_type"`
+	LastSeenAt   sql.NullString `json:"last_seen_at"`
 }
 
 func (q *Queries) InsertAttachment(ctx context.Context, arg InsertAttachmentParams) error {
@@ -161,6 +163,7 @@ func (q *Queries) InsertAttachment(ctx context.Context, arg InsertAttachmentPara
 		arg.ProxyUrl,
 		arg.Filename,
 		arg.ContentType,
+		arg.LastSeenAt,
 	)
 	return err
 }
@@ -190,7 +193,7 @@ func (q *Queries) InsertMessageVersion(ctx context.Context, arg InsertMessageVer
 }
 
 const listAllAttachments = `-- name: ListAllAttachments :many
-SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256
+SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256, last_seen_at, download_attempted_at
 FROM attachments
 ORDER BY id
 `
@@ -214,6 +217,8 @@ func (q *Queries) ListAllAttachments(ctx context.Context) ([]Attachment, error) 
 			&i.ContentType,
 			&i.DownloadedAt,
 			&i.Sha256,
+			&i.LastSeenAt,
+			&i.DownloadAttemptedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -229,7 +234,7 @@ func (q *Queries) ListAllAttachments(ctx context.Context) ([]Attachment, error) 
 }
 
 const listDownloadedAttachments = `-- name: ListDownloadedAttachments :many
-SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256
+SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256, last_seen_at, download_attempted_at
 FROM attachments
 WHERE sha256 IS NOT NULL
 ORDER BY id
@@ -254,6 +259,8 @@ func (q *Queries) ListDownloadedAttachments(ctx context.Context) ([]Attachment, 
 			&i.ContentType,
 			&i.DownloadedAt,
 			&i.Sha256,
+			&i.LastSeenAt,
+			&i.DownloadAttemptedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -269,9 +276,10 @@ func (q *Queries) ListDownloadedAttachments(ctx context.Context) ([]Attachment, 
 }
 
 const listPendingAttachments = `-- name: ListPendingAttachments :many
-SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256
+SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256, last_seen_at, download_attempted_at
 FROM attachments
 WHERE downloaded_at IS NULL
+  AND (download_attempted_at IS NULL OR download_attempted_at < last_seen_at)
 ORDER BY id
 `
 
@@ -294,6 +302,8 @@ func (q *Queries) ListPendingAttachments(ctx context.Context) ([]Attachment, err
 			&i.ContentType,
 			&i.DownloadedAt,
 			&i.Sha256,
+			&i.LastSeenAt,
+			&i.DownloadAttemptedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -306,6 +316,22 @@ func (q *Queries) ListPendingAttachments(ctx context.Context) ([]Attachment, err
 		return nil, err
 	}
 	return items, nil
+}
+
+const markDownloadAttempted = `-- name: MarkDownloadAttempted :exec
+UPDATE attachments
+SET download_attempted_at = ?
+WHERE id = ?
+`
+
+type MarkDownloadAttemptedParams struct {
+	DownloadAttemptedAt sql.NullString `json:"download_attempted_at"`
+	ID                  string         `json:"id"`
+}
+
+func (q *Queries) MarkDownloadAttempted(ctx context.Context, arg MarkDownloadAttemptedParams) error {
+	_, err := q.db.ExecContext(ctx, markDownloadAttempted, arg.DownloadAttemptedAt, arg.ID)
+	return err
 }
 
 const markMessageDeleted = `-- name: MarkMessageDeleted :exec

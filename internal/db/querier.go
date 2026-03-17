@@ -18,6 +18,7 @@ type Querier interface {
 	ListAllAttachments(ctx context.Context) ([]Attachment, error)
 	ListDownloadedAttachments(ctx context.Context) ([]Attachment, error)
 	ListPendingAttachments(ctx context.Context) ([]Attachment, error)
+	MarkDownloadAttempted(ctx context.Context, arg MarkDownloadAttemptedParams) error
 	MarkMessageDeleted(ctx context.Context, arg MarkMessageDeletedParams) error
 	UpsertChannel(ctx context.Context, arg UpsertChannelParams) error
 	UpsertGuild(ctx context.Context, arg UpsertGuildParams) error

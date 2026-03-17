@@ -52,7 +52,9 @@ CREATE TABLE IF NOT EXISTS attachments (
     filename TEXT,
     content_type TEXT,
     downloaded_at TEXT,
-    sha256 TEXT
+    sha256 TEXT,
+    last_seen_at TEXT,
+    download_attempted_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_channel_created

@@ -384,6 +384,7 @@ func (s *Service) ingestMessage(ctx context.Context, message discord.Message, ob
 			ProxyUrl:     nullString(attachment.ProxyURL),
 			Filename:     nullString(attachment.Filename),
 			ContentType:  nullString(attachment.ContentType),
+			LastSeenAt:   nullString(observedAtText),
 		}); err != nil {
 			return fmt.Errorf("insert attachment: %w", err)
 		}

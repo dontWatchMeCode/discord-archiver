@@ -9,15 +9,17 @@ import (
 )
 
 type Attachment struct {
-	ID           string         `json:"id"`
-	MessageID    string         `json:"message_id"`
-	Url          string         `json:"url"`
-	CanonicalUrl string         `json:"canonical_url"`
-	ProxyUrl     sql.NullString `json:"proxy_url"`
-	Filename     sql.NullString `json:"filename"`
-	ContentType  sql.NullString `json:"content_type"`
-	DownloadedAt sql.NullString `json:"downloaded_at"`
-	Sha256       sql.NullString `json:"sha256"`
+	ID                  string         `json:"id"`
+	MessageID           string         `json:"message_id"`
+	Url                 string         `json:"url"`
+	CanonicalUrl        string         `json:"canonical_url"`
+	ProxyUrl            sql.NullString `json:"proxy_url"`
+	Filename            sql.NullString `json:"filename"`
+	ContentType         sql.NullString `json:"content_type"`
+	DownloadedAt        sql.NullString `json:"downloaded_at"`
+	Sha256              sql.NullString `json:"sha256"`
+	LastSeenAt          sql.NullString `json:"last_seen_at"`
+	DownloadAttemptedAt sql.NullString `json:"download_attempted_at"`
 }
 
 type Channel struct {

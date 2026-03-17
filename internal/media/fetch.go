@@ -151,6 +151,14 @@ func (f *Fetcher) downloadAttachment(ctx context.Context, att db.Attachment) err
 		return fmt.Errorf("empty canonical_url")
 	}
 
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := f.queries.MarkDownloadAttempted(ctx, db.MarkDownloadAttemptedParams{
+		ID:                  att.ID,
+		DownloadAttemptedAt: sql.NullString{String: now, Valid: true},
+	}); err != nil {
+		f.logger.Warn("mark download attempted", "id", att.ID, "error", err)
+	}
+
 	var lastErr error
 	for attempt := 0; attempt <= f.retries; attempt++ {
 		if attempt > 0 {
