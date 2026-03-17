@@ -17,16 +17,17 @@ import (
 )
 
 type Fetcher struct {
-	logger   *slog.Logger
-	queries  *db.Queries
-	db       *sql.DB
-	mediaDir string
-	client   *http.Client
-	delay    time.Duration
-	retries  int
+	logger    *slog.Logger
+	queries   *db.Queries
+	db        *sql.DB
+	mediaDir  string
+	client    *http.Client
+	delay     time.Duration
+	retries   int
+	userAgent string
 }
 
-func NewFetcher(logger *slog.Logger, database *sql.DB, mediaDir string, delayMs int, retries int) *Fetcher {
+func NewFetcher(logger *slog.Logger, database *sql.DB, mediaDir string, delayMs int, retries int, userAgent string) *Fetcher {
 	delay := time.Duration(delayMs) * time.Millisecond
 	if delayMs < 0 {
 		delay = 0
@@ -35,12 +36,13 @@ func NewFetcher(logger *slog.Logger, database *sql.DB, mediaDir string, delayMs 
 		retries = 0
 	}
 	return &Fetcher{
-		logger:   logger,
-		queries:  db.New(database),
-		db:       database,
-		mediaDir: mediaDir,
-		delay:    delay,
-		retries:  retries,
+		logger:    logger,
+		queries:   db.New(database),
+		db:        database,
+		mediaDir:  mediaDir,
+		delay:     delay,
+		retries:   retries,
+		userAgent: userAgent,
 		client: &http.Client{
 			Timeout: 60 * time.Second,
 		},
@@ -179,6 +181,12 @@ func (f *Fetcher) doDownload(ctx context.Context, att db.Attachment) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
+
+	ua := f.userAgent
+	if ua == "" {
+		ua = randomUserAgent()
+	}
+	req.Header.Set("User-Agent", ua)
 
 	resp, err := f.client.Do(req)
 	if err != nil {

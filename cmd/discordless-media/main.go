@@ -33,6 +33,7 @@ func main() {
 		retries     int
 		watch       bool
 		intervalSec int
+		userAgent   string
 	)
 	flag.StringVar(&dbPath, "db", defaultDB, "sqlite database path")
 	flag.StringVar(&mediaDir, "media", defaultMedia, "media directory path")
@@ -42,6 +43,7 @@ func main() {
 	flag.IntVar(&retries, "retries", 1, "number of retry attempts per download (0 for no retries)")
 	flag.BoolVar(&watch, "watch", false, "continuously watch for new attachments")
 	flag.IntVar(&intervalSec, "interval", 10, "watch interval in seconds")
+	flag.StringVar(&userAgent, "user-agent", "", "custom user agent (empty for random browser UA)")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -53,7 +55,7 @@ func main() {
 	}
 	defer store.Close()
 
-	fetcher := media.NewFetcher(logger, store.DB, mediaDir, delayMs, retries)
+	fetcher := media.NewFetcher(logger, store.DB, mediaDir, delayMs, retries, userAgent)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
