@@ -39,7 +39,10 @@ func main() {
 	}
 	defer store.Close()
 
-	server := proxy.NewServer(cfg.ListenAddr, logger, ingest.NewService(store), cfg.Verbose, ca.Certificate)
+	processor := ingest.NewProcessor(logger, ingest.NewService(store), 2, 2048)
+	defer processor.Close()
+
+	server := proxy.NewServer(cfg.ListenAddr, logger, processor, cfg.Verbose, ca.Certificate)
 	if err := server.ListenAndServe(); err != nil {
 		logger.Error("proxy stopped", "error", err)
 		os.Exit(1)

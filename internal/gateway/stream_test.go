@@ -24,13 +24,15 @@ func TestStreamIngestsReadyTextFrame(t *testing.T) {
 	}
 	defer store.Close()
 
-	stream := NewStream(slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.NewService(store), "wss://gateway.discord.gg/?v=9&encoding=json")
+	processor := ingest.NewProcessor(slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.NewService(store), 1, 16)
+	stream := NewStream(slog.New(slog.NewTextHandler(io.Discard, nil)), processor, "wss://gateway.discord.gg/?v=9&encoding=json")
 	payload := []byte(`{"t":"READY","d":{"guilds":[{"id":"123","properties":{"name":"Guild","icon":"iconhash"},"channels":[{"id":"456","name":"general","type":0}]}]}}`)
 	frame := textFrame(payload)
 
-	if err := stream.WriteServerBytes(context.Background(), frame, time.Now().UTC()); err != nil {
+	if err := stream.WriteServerBytes(frame, time.Now().UTC()); err != nil {
 		t.Fatalf("write gateway bytes: %v", err)
 	}
+	processor.Close()
 
 	var name, iconURL string
 	if err := store.DB.QueryRowContext(context.Background(), "SELECT name, icon_url FROM guilds WHERE id = ?", "123").Scan(&name, &iconURL); err != nil {
@@ -60,13 +62,15 @@ func TestStreamIngestsReadyZlibFrame(t *testing.T) {
 	}
 	defer store.Close()
 
-	stream := NewStream(slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.NewService(store), "wss://gateway.discord.gg/?v=9&encoding=json&compress=zlib-stream")
+	processor := ingest.NewProcessor(slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.NewService(store), 1, 16)
+	stream := NewStream(slog.New(slog.NewTextHandler(io.Discard, nil)), processor, "wss://gateway.discord.gg/?v=9&encoding=json&compress=zlib-stream")
 	payload := []byte(`{"t":"READY","d":{"guilds":[{"id":"789","properties":{"name":"Compressed Guild","icon_hash":"ziphash"}}]}}`)
 	compressed := zlibSyncFlush(payload)
 
-	if err := stream.WriteServerBytes(context.Background(), binaryFrame(compressed), time.Now().UTC()); err != nil {
+	if err := stream.WriteServerBytes(binaryFrame(compressed), time.Now().UTC()); err != nil {
 		t.Fatalf("write compressed gateway bytes: %v", err)
 	}
+	processor.Close()
 
 	var name, iconURL string
 	if err := store.DB.QueryRowContext(context.Background(), "SELECT name, icon_url FROM guilds WHERE id = ?", "789").Scan(&name, &iconURL); err != nil {

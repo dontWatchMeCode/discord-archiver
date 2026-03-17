@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"bytes"
-	"context"
 	"crypto/tls"
 	"io"
 	"log/slog"
@@ -23,7 +22,7 @@ type Server struct {
 	listen string
 }
 
-func NewServer(listen string, logger *slog.Logger, ingester *ingest.Service, verbose bool, ca tls.Certificate) *Server {
+func NewServer(listen string, logger *slog.Logger, processor *ingest.Processor, verbose bool, ca tls.Certificate) *Server {
 	proxyServer := goproxy.NewProxyHttpServer()
 	proxyServer.Verbose = verbose
 	proxyServer.OnRequest().HandleConnectFunc(func(host string, ctx *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
@@ -39,7 +38,7 @@ func NewServer(listen string, logger *slog.Logger, ingester *ingest.Service, ver
 
 		if isDiscordGatewayHandshake(resp.Request) && isWebSocketUpgrade(resp) {
 			logger.Info("saw discord gateway handshake", "url", resp.Request.URL.String())
-			stream := gateway.NewStream(logger, ingester, resp.Request.URL.String())
+			stream := gateway.NewStream(logger, processor, resp.Request.URL.String())
 			origBody := resp.Body
 			readWriter, ok := origBody.(io.ReadWriter)
 			if !ok {
@@ -52,7 +51,7 @@ func NewServer(listen string, logger *slog.Logger, ingester *ingest.Service, ver
 					return origBody.Close()
 				},
 				OnRead: func(p []byte) error {
-					if err := stream.WriteServerBytes(context.Background(), p, time.Now().UTC()); err != nil {
+					if err := stream.WriteServerBytes(p, time.Now().UTC()); err != nil {
 						logger.Warn("gateway capture error", "error", err, "url", resp.Request.URL.String())
 					}
 					return nil
@@ -86,15 +85,7 @@ func NewServer(listen string, logger *slog.Logger, ingester *ingest.Service, ver
 			logger.Info("guild metadata response body", "url", resp.Request.URL.String(), "body_preview", previewBody(body, 400))
 		}
 
-		kind, count, err := ingester.IngestRESTResponse(context.Background(), resp.Request.URL.String(), body, time.Now().UTC())
-		if err != nil {
-			logger.Error("ingest discord response", "error", err, "url", resp.Request.URL.String())
-			return resp
-		}
-
-		if count > 0 {
-			logger.Info("archived discord data", "kind", kind, "count", count, "url", resp.Request.URL.String())
-		}
+		processor.EnqueueREST(resp.Request.URL.String(), body, time.Now().UTC())
 
 		return resp
 	})

@@ -3,7 +3,6 @@ package gateway
 import (
 	"bytes"
 	"compress/zlib"
-	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -21,7 +20,7 @@ var zlibSuffix = []byte{0x00, 0x00, 0xff, 0xff}
 
 type Stream struct {
 	logger            *slog.Logger
-	ingester          *ingest.Service
+	processor         *ingest.Processor
 	url               string
 	encoding          string
 	compression       string
@@ -32,18 +31,18 @@ type Stream struct {
 	unsupportedLogged bool
 }
 
-func NewStream(logger *slog.Logger, ingester *ingest.Service, gatewayURL string) *Stream {
+func NewStream(logger *slog.Logger, processor *ingest.Processor, gatewayURL string) *Stream {
 	encoding, compression := parseGatewayURL(gatewayURL)
 	return &Stream{
 		logger:      logger,
-		ingester:    ingester,
+		processor:   processor,
 		url:         gatewayURL,
 		encoding:    encoding,
 		compression: compression,
 	}
 }
 
-func (s *Stream) WriteServerBytes(ctx context.Context, payload []byte, observedAt time.Time) error {
+func (s *Stream) WriteServerBytes(payload []byte, observedAt time.Time) error {
 	if len(payload) == 0 {
 		return nil
 	}
@@ -65,7 +64,7 @@ func (s *Stream) WriteServerBytes(ctx context.Context, payload []byte, observedA
 			s.messageBuffer = append(s.messageBuffer, framePayload...)
 			if fin {
 				s.logger.Info("gateway message complete", "message_len", len(s.messageBuffer), "url", s.url)
-				if err := s.handleMessage(ctx, s.messageBuffer, observedAt); err != nil {
+				if err := s.handleMessage(s.messageBuffer, observedAt); err != nil {
 					return err
 				}
 				s.messageBuffer = s.messageBuffer[:0]
@@ -76,7 +75,7 @@ func (s *Stream) WriteServerBytes(ctx context.Context, payload []byte, observedA
 	}
 }
 
-func (s *Stream) handleMessage(ctx context.Context, message []byte, observedAt time.Time) error {
+func (s *Stream) handleMessage(message []byte, observedAt time.Time) error {
 	if len(message) == 0 {
 		return nil
 	}
@@ -96,13 +95,7 @@ func (s *Stream) handleMessage(ctx context.Context, message []byte, observedAt t
 		if eventErr == nil && eventName != "" {
 			s.logger.Info("decoded gateway event", "event", eventName, "url", s.url)
 		}
-		count, err := s.ingester.IngestGatewayPayload(ctx, payload, observedAt)
-		if err != nil {
-			return err
-		}
-		if count > 0 {
-			s.logger.Info("archived gateway data", "event", "READY", "count", count, "url", s.url)
-		}
+		s.processor.EnqueueGatewayPayload(payload, observedAt)
 	}
 
 	return nil
