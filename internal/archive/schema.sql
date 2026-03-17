@@ -1,0 +1,63 @@
+CREATE TABLE IF NOT EXISTS guilds (
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    icon_url TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS channels (
+    id TEXT PRIMARY KEY,
+    guild_id TEXT REFERENCES guilds(id),
+    name TEXT,
+    type INTEGER,
+    topic TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    username TEXT,
+    global_name TEXT,
+    discriminator TEXT,
+    avatar_url TEXT,
+    is_bot INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL REFERENCES channels(id),
+    guild_id TEXT REFERENCES guilds(id),
+    author_id TEXT REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS message_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    observed_at TEXT NOT NULL,
+    edited_timestamp TEXT,
+    content TEXT NOT NULL,
+    raw_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS attachments (
+    id TEXT PRIMARY KEY,
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    url TEXT NOT NULL,
+    proxy_url TEXT,
+    filename TEXT,
+    content_type TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_channel_created
+ON messages(channel_id, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_message_versions_message_observed
+ON message_versions(message_id, observed_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_attachments_message
+ON attachments(message_id);

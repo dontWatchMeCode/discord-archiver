@@ -1,0 +1,35 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"os"
+
+	"github.com/Roachbones/discordless/discordless-go/internal/archive"
+	"github.com/Roachbones/discordless/discordless-go/internal/config"
+	"github.com/Roachbones/discordless/discordless-go/internal/ingest"
+	"github.com/Roachbones/discordless/discordless-go/internal/proxy"
+)
+
+func main() {
+	cfg, err := config.Parse()
+	if err != nil {
+		slog.Error("parse config", "error", err)
+		os.Exit(1)
+	}
+
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	store, err := archive.Open(context.Background(), cfg.Database)
+	if err != nil {
+		logger.Error("open archive", "error", err)
+		os.Exit(1)
+	}
+	defer store.Close()
+
+	server := proxy.NewServer(cfg.ListenAddr, logger, ingest.NewService(store), cfg.Verbose)
+	if err := server.ListenAndServe(); err != nil {
+		logger.Error("proxy stopped", "error", err)
+		os.Exit(1)
+	}
+}

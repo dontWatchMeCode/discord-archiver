@@ -1,0 +1,102 @@
+-- name: UpsertGuild :exec
+INSERT INTO guilds (id, name, icon_url, updated_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    name = excluded.name,
+    icon_url = excluded.icon_url,
+    updated_at = excluded.updated_at;
+
+-- name: UpsertChannel :exec
+INSERT INTO channels (id, guild_id, name, type, topic, updated_at)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    guild_id = excluded.guild_id,
+    name = excluded.name,
+    type = excluded.type,
+    topic = excluded.topic,
+    updated_at = excluded.updated_at;
+
+-- name: UpsertUser :exec
+INSERT INTO users (id, username, global_name, discriminator, avatar_url, is_bot, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    username = excluded.username,
+    global_name = excluded.global_name,
+    discriminator = excluded.discriminator,
+    avatar_url = excluded.avatar_url,
+    is_bot = excluded.is_bot,
+    updated_at = excluded.updated_at;
+
+-- name: UpsertMessage :exec
+INSERT INTO messages (
+    id,
+    channel_id,
+    guild_id,
+    author_id,
+    created_at,
+    first_seen_at,
+    last_seen_at,
+    deleted_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+ON CONFLICT(id) DO UPDATE SET
+    channel_id = excluded.channel_id,
+    guild_id = excluded.guild_id,
+    author_id = excluded.author_id,
+    last_seen_at = excluded.last_seen_at;
+
+-- name: GetLatestMessageVersion :one
+SELECT id, message_id, observed_at, edited_timestamp, content, raw_json
+FROM message_versions
+WHERE message_id = ?
+ORDER BY observed_at DESC, id DESC
+LIMIT 1;
+
+-- name: InsertMessageVersion :exec
+INSERT INTO message_versions (message_id, observed_at, edited_timestamp, content, raw_json)
+VALUES (?, ?, ?, ?, ?);
+
+-- name: DeleteAttachmentsForMessage :exec
+DELETE FROM attachments
+WHERE message_id = ?;
+
+-- name: InsertAttachment :exec
+INSERT INTO attachments (id, message_id, url, proxy_url, filename, content_type)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    message_id = excluded.message_id,
+    url = excluded.url,
+    proxy_url = excluded.proxy_url,
+    filename = excluded.filename,
+    content_type = excluded.content_type;
+
+-- name: MarkMessageDeleted :exec
+UPDATE messages
+SET deleted_at = ?, last_seen_at = ?
+WHERE id = ?;
+
+-- name: GetMessageCount :one
+SELECT COUNT(*) AS count FROM messages;
+
+-- name: GetLatestMessagesByChannel :many
+SELECT
+    m.id,
+    m.channel_id,
+    m.guild_id,
+    m.author_id,
+    m.created_at,
+    m.first_seen_at,
+    m.last_seen_at,
+    m.deleted_at,
+    mv.content,
+    mv.edited_timestamp
+FROM messages m
+JOIN message_versions mv ON mv.id = (
+    SELECT id
+    FROM message_versions
+    WHERE message_id = m.id
+    ORDER BY observed_at DESC, id DESC
+    LIMIT 1
+)
+WHERE m.channel_id = ?
+ORDER BY m.created_at DESC
+LIMIT ?;
