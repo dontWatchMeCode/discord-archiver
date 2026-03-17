@@ -333,13 +333,12 @@ func (s *Service) ingestMessage(ctx context.Context, message discord.Message, ob
 
 	avatarURL := avatarURL(message.Author.ID, message.Author.Avatar)
 	if err := queries.UpsertUser(ctx, db.UpsertUserParams{
-		ID:            message.Author.ID,
-		Username:      nullString(message.Author.Username),
-		GlobalName:    nullString(message.Author.GlobalName),
-		Discriminator: nullString(message.Author.Discriminator),
-		AvatarUrl:     nullString(avatarURL),
-		IsBot:         boolToInt64(message.Author.Bot),
-		UpdatedAt:     observedAtText,
+		ID:         message.Author.ID,
+		Username:   nullString(message.Author.Username),
+		GlobalName: nullString(message.Author.GlobalName),
+		AvatarUrl:  nullString(avatarURL),
+		IsBot:      boolToInt64(message.Author.Bot),
+		UpdatedAt:  observedAtText,
 	}); err != nil {
 		return fmt.Errorf("upsert user: %w", err)
 	}

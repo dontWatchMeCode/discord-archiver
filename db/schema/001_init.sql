@@ -18,7 +18,6 @@ CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     username TEXT,
     global_name TEXT,
-    discriminator TEXT,
     avatar_url TEXT,
     is_bot INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL

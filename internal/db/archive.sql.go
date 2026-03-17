@@ -306,25 +306,23 @@ func (q *Queries) UpsertMessage(ctx context.Context, arg UpsertMessageParams) er
 }
 
 const upsertUser = `-- name: UpsertUser :exec
-INSERT INTO users (id, username, global_name, discriminator, avatar_url, is_bot, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO users (id, username, global_name, avatar_url, is_bot, updated_at)
+VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
     username = COALESCE(excluded.username, users.username),
     global_name = COALESCE(excluded.global_name, users.global_name),
-    discriminator = COALESCE(excluded.discriminator, users.discriminator),
     avatar_url = COALESCE(excluded.avatar_url, users.avatar_url),
     is_bot = excluded.is_bot,
     updated_at = excluded.updated_at
 `
 
 type UpsertUserParams struct {
-	ID            string         `json:"id"`
-	Username      sql.NullString `json:"username"`
-	GlobalName    sql.NullString `json:"global_name"`
-	Discriminator sql.NullString `json:"discriminator"`
-	AvatarUrl     sql.NullString `json:"avatar_url"`
-	IsBot         int64          `json:"is_bot"`
-	UpdatedAt     string         `json:"updated_at"`
+	ID         string         `json:"id"`
+	Username   sql.NullString `json:"username"`
+	GlobalName sql.NullString `json:"global_name"`
+	AvatarUrl  sql.NullString `json:"avatar_url"`
+	IsBot      int64          `json:"is_bot"`
+	UpdatedAt  string         `json:"updated_at"`
 }
 
 func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) error {
@@ -332,7 +330,6 @@ func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) error {
 		arg.ID,
 		arg.Username,
 		arg.GlobalName,
-		arg.Discriminator,
 		arg.AvatarUrl,
 		arg.IsBot,
 		arg.UpdatedAt,

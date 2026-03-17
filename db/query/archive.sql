@@ -17,12 +17,11 @@ ON CONFLICT(id) DO UPDATE SET
     updated_at = excluded.updated_at;
 
 -- name: UpsertUser :exec
-INSERT INTO users (id, username, global_name, discriminator, avatar_url, is_bot, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO users (id, username, global_name, avatar_url, is_bot, updated_at)
+VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
     username = COALESCE(excluded.username, users.username),
     global_name = COALESCE(excluded.global_name, users.global_name),
-    discriminator = COALESCE(excluded.discriminator, users.discriminator),
     avatar_url = COALESCE(excluded.avatar_url, users.avatar_url),
     is_bot = excluded.is_bot,
     updated_at = excluded.updated_at;

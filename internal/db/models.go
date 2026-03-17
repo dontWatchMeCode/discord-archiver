@@ -55,11 +55,10 @@ type MessageVersion struct {
 }
 
 type User struct {
-	ID            string         `json:"id"`
-	Username      sql.NullString `json:"username"`
-	GlobalName    sql.NullString `json:"global_name"`
-	Discriminator sql.NullString `json:"discriminator"`
-	AvatarUrl     sql.NullString `json:"avatar_url"`
-	IsBot         int64          `json:"is_bot"`
-	UpdatedAt     string         `json:"updated_at"`
+	ID         string         `json:"id"`
+	Username   sql.NullString `json:"username"`
+	GlobalName sql.NullString `json:"global_name"`
+	AvatarUrl  sql.NullString `json:"avatar_url"`
+	IsBot      int64          `json:"is_bot"`
+	UpdatedAt  string         `json:"updated_at"`
 }
