@@ -59,9 +59,14 @@ func runProxy(args []string) {
 	dbPath := fs.String("db", defaultDBPath(), "sqlite database path")
 	listen := fs.String("listen", ":8080", "proxy listen address")
 	verbose := fs.Bool("verbose", false, "enable verbose proxy logging")
+	debug := fs.Bool("debug", false, "enable debug logging for gateway frames")
 	fs.Parse(args)
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logLevel := slog.LevelInfo
+	if *debug {
+		logLevel = slog.LevelDebug
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel}))
 
 	ca, err := certs.LoadOrCreateForDB(*dbPath)
 	if err != nil {
@@ -148,13 +153,18 @@ func runServe(args []string) {
 	mediaDir := fs.String("media", defaultMediaPath(), "media directory path")
 	listen := fs.String("listen", ":8080", "proxy listen address")
 	verbose := fs.Bool("verbose", false, "enable verbose proxy logging")
+	debug := fs.Bool("debug", false, "enable debug logging for gateway frames")
 	delayMs := fs.Int("delay", 100, "delay between downloads in milliseconds (0 for no delay)")
 	retries := fs.Int("retries", 1, "number of retry attempts per download (0 for no retries)")
 	intervalSec := fs.Int("interval", 10, "watch interval in seconds")
 	userAgent := fs.String("user-agent", "", "custom user agent (empty for random browser UA)")
 	fs.Parse(args)
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logLevel := slog.LevelInfo
+	if *debug {
+		logLevel = slog.LevelDebug
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel}))
 
 	ca, err := certs.LoadOrCreateForDB(*dbPath)
 	if err != nil {

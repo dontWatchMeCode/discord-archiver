@@ -60,10 +60,10 @@ func (s *Stream) WriteServerBytes(payload []byte, observedAt time.Time) error {
 
 		switch opcode {
 		case 0x1, 0x2, 0x0:
-			s.logger.Info("gateway frame", "opcode", opcode, "fin", fin, "payload_len", len(framePayload), "url", s.url)
+			s.logger.Debug("gateway frame", "opcode", opcode, "fin", fin, "payload_len", len(framePayload), "url", s.url)
 			s.messageBuffer = append(s.messageBuffer, framePayload...)
 			if fin {
-				s.logger.Info("gateway message complete", "message_len", len(s.messageBuffer), "url", s.url)
+				s.logger.Debug("gateway message complete", "message_len", len(s.messageBuffer), "url", s.url)
 				if err := s.handleMessage(s.messageBuffer, observedAt); err != nil {
 					return err
 				}
@@ -82,7 +82,7 @@ func (s *Stream) handleMessage(message []byte, observedAt time.Time) error {
 
 	eventName, _, eventErr := DecodeGatewayJSON(message)
 	if eventErr == nil && eventName != "" {
-		s.logger.Info("decoded gateway event", "event", eventName, "url", s.url)
+		s.logger.Debug("decoded gateway event", "event", eventName, "url", s.url)
 	}
 
 	payloads, err := s.decodePayloads(message)
@@ -93,7 +93,7 @@ func (s *Stream) handleMessage(message []byte, observedAt time.Time) error {
 	for _, payload := range payloads {
 		eventName, _, eventErr := DecodeGatewayJSON(payload)
 		if eventErr == nil && eventName != "" {
-			s.logger.Info("decoded gateway event", "event", eventName, "url", s.url)
+			s.logger.Debug("decoded gateway event", "event", eventName, "url", s.url)
 		}
 		s.processor.EnqueueGatewayPayload(payload, observedAt)
 	}
@@ -120,11 +120,11 @@ func (s *Stream) decodePayloads(message []byte) ([][]byte, error) {
 
 func (s *Stream) decodeZlibStream(message []byte) ([][]byte, error) {
 	s.compressedStream = append(s.compressedStream, message...)
-	s.logger.Info("gateway zlib chunk", "chunk_len", len(message), "buffer_len", len(s.compressedStream), "url", s.url)
+	s.logger.Debug("gateway zlib chunk", "chunk_len", len(message), "buffer_len", len(s.compressedStream), "url", s.url)
 	if !bytes.Contains(message, zlibSuffix) && !bytes.HasSuffix(s.compressedStream, zlibSuffix) {
 		return nil, nil
 	}
-	s.logger.Info("gateway zlib flush marker", "buffer_len", len(s.compressedStream), "url", s.url)
+	s.logger.Debug("gateway zlib flush marker", "buffer_len", len(s.compressedStream), "url", s.url)
 
 	reader, err := zlib.NewReader(bytes.NewReader(s.compressedStream))
 	if err != nil {
