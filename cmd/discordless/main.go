@@ -107,6 +107,8 @@ func runMedia(args []string) {
 	watch := fs.Bool("watch", false, "continuously watch for new attachments")
 	intervalSec := fs.Int("interval", 10, "watch interval in seconds")
 	userAgent := fs.String("user-agent", "", "custom user agent (empty for random browser UA)")
+	skipIcons := fs.Bool("skip-icons", false, "skip guild icon downloads")
+	skipAvatars := fs.Bool("skip-avatars", false, "skip user avatar downloads")
 	fs.Parse(args)
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -124,7 +126,7 @@ func runMedia(args []string) {
 	defer cancel()
 
 	if *watch {
-		runWatch(ctx, logger, fetcher, time.Duration(*intervalSec)*time.Second)
+		runWatch(ctx, logger, fetcher, time.Duration(*intervalSec)*time.Second, !*skipIcons, !*skipAvatars)
 		return
 	}
 
@@ -136,15 +138,51 @@ func runMedia(args []string) {
 			os.Exit(1)
 		}
 	} else {
-		stats, err = fetcher.FetchPending(ctx)
+		stats, err = fetchAll(ctx, logger, fetcher, !*skipIcons, !*skipAvatars)
 		if err != nil {
-			logger.Error("fetch pending failed", "error", err)
+			logger.Error("fetch failed", "error", err)
 			os.Exit(1)
 		}
 	}
 
 	fmt.Printf("total: %d, downloaded: %d, skipped: %d, failed: %d\n",
 		stats.Total, stats.Downloaded, stats.Skipped, stats.Failed)
+}
+
+func fetchAll(ctx context.Context, logger *slog.Logger, fetcher *media.Fetcher, includeIcons bool, includeAvatars bool) (media.FetchStats, error) {
+	var total media.FetchStats
+
+	stats, err := fetcher.FetchPending(ctx)
+	if err != nil {
+		return total, fmt.Errorf("fetch attachments: %w", err)
+	}
+	total.Total += stats.Total
+	total.Downloaded += stats.Downloaded
+	total.Failed += stats.Failed
+
+	if includeIcons {
+		stats, err = fetcher.FetchGuildIcons(ctx)
+		if err != nil {
+			logger.Warn("fetch guild icons failed", "error", err)
+		} else {
+			total.Total += stats.Total
+			total.Downloaded += stats.Downloaded
+			total.Failed += stats.Failed
+		}
+	}
+
+	if includeAvatars {
+		stats, err = fetcher.FetchUserAvatars(ctx)
+		if err != nil {
+			logger.Warn("fetch user avatars failed", "error", err)
+		} else {
+			total.Total += stats.Total
+			total.Downloaded += stats.Downloaded
+			total.Failed += stats.Failed
+		}
+	}
+
+	return total, nil
 }
 
 func runServe(args []string) {
@@ -158,6 +196,8 @@ func runServe(args []string) {
 	retries := fs.Int("retries", 1, "number of retry attempts per download (0 for no retries)")
 	intervalSec := fs.Int("interval", 10, "watch interval in seconds")
 	userAgent := fs.String("user-agent", "", "custom user agent (empty for random browser UA)")
+	skipIcons := fs.Bool("skip-icons", false, "skip guild icon downloads")
+	skipAvatars := fs.Bool("skip-avatars", false, "skip user avatar downloads")
 	fs.Parse(args)
 
 	logLevel := slog.LevelInfo
@@ -202,14 +242,14 @@ func runServe(args []string) {
 	}()
 
 	logger.Info("starting media watcher", "interval", fmt.Sprintf("%ds", *intervalSec))
-	runWatch(ctx, logger, fetcher, time.Duration(*intervalSec)*time.Second)
+	runWatch(ctx, logger, fetcher, time.Duration(*intervalSec)*time.Second, !*skipIcons, !*skipAvatars)
 }
 
-func runWatch(ctx context.Context, logger *slog.Logger, fetcher *media.Fetcher, interval time.Duration) {
+func runWatch(ctx context.Context, logger *slog.Logger, fetcher *media.Fetcher, interval time.Duration, includeIcons bool, includeAvatars bool) {
 	for {
-		stats, err := fetcher.FetchPending(ctx)
+		stats, err := fetchAll(ctx, logger, fetcher, includeIcons, includeAvatars)
 		if err != nil {
-			logger.Error("fetch pending failed", "error", err)
+			logger.Error("fetch failed", "error", err)
 		} else if stats.Total > 0 {
 			logger.Info("fetch completed",
 				"total", stats.Total,

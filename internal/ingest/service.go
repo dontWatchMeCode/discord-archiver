@@ -342,6 +342,15 @@ func (s *Service) ingestMessage(ctx context.Context, message discord.Message, ob
 	}); err != nil {
 		return fmt.Errorf("upsert user: %w", err)
 	}
+	if avatarURL != "" {
+		if err := queries.UpsertUserAvatar(ctx, db.UpsertUserAvatarParams{
+			UserID:     message.Author.ID,
+			AvatarUrl:  avatarURL,
+			LastSeenAt: nullString(observedAtText),
+		}); err != nil {
+			return fmt.Errorf("upsert user avatar: %w", err)
+		}
+	}
 
 	if err := queries.UpsertMessage(ctx, db.UpsertMessageParams{
 		ID:          message.ID,
@@ -412,6 +421,16 @@ func (s *Service) upsertGuildTx(ctx context.Context, queries *db.Queries, guild 
 		UpdatedAt: observedAtText,
 	}); err != nil {
 		return fmt.Errorf("upsert guild: %w", err)
+	}
+	iconURL := guild.IconURL()
+	if iconURL != "" {
+		if err := queries.UpsertGuildIcon(ctx, db.UpsertGuildIconParams{
+			GuildID:    guild.EffectiveID(),
+			IconUrl:    iconURL,
+			LastSeenAt: nullString(observedAtText),
+		}); err != nil {
+			return fmt.Errorf("upsert guild icon: %w", err)
+		}
 	}
 	return nil
 }

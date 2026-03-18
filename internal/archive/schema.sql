@@ -68,3 +68,27 @@ ON attachments(message_id);
 
 CREATE INDEX IF NOT EXISTS idx_attachments_canonical_url
 ON attachments(canonical_url);
+
+CREATE TABLE IF NOT EXISTS guild_icons (
+    guild_id TEXT PRIMARY KEY REFERENCES guilds(id) ON DELETE CASCADE,
+    icon_url TEXT NOT NULL,
+    downloaded_at TEXT,
+    sha256 TEXT,
+    last_seen_at TEXT,
+    download_attempted_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_guild_icons_guild
+ON guild_icons(guild_id);
+
+CREATE TABLE IF NOT EXISTS user_avatars (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    avatar_url TEXT NOT NULL,
+    downloaded_at TEXT,
+    sha256 TEXT,
+    last_seen_at TEXT,
+    download_attempted_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_avatars_user
+ON user_avatars(user_id);

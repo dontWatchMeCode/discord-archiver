@@ -318,6 +318,82 @@ func (q *Queries) ListPendingAttachments(ctx context.Context) ([]Attachment, err
 	return items, nil
 }
 
+const listPendingGuildIcons = `-- name: ListPendingGuildIcons :many
+SELECT guild_id, icon_url, downloaded_at, sha256, last_seen_at, download_attempted_at
+FROM guild_icons
+WHERE downloaded_at IS NULL
+  AND (download_attempted_at IS NULL OR download_attempted_at < last_seen_at)
+ORDER BY guild_id
+`
+
+func (q *Queries) ListPendingGuildIcons(ctx context.Context) ([]GuildIcon, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingGuildIcons)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GuildIcon{}
+	for rows.Next() {
+		var i GuildIcon
+		if err := rows.Scan(
+			&i.GuildID,
+			&i.IconUrl,
+			&i.DownloadedAt,
+			&i.Sha256,
+			&i.LastSeenAt,
+			&i.DownloadAttemptedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingUserAvatars = `-- name: ListPendingUserAvatars :many
+SELECT user_id, avatar_url, downloaded_at, sha256, last_seen_at, download_attempted_at
+FROM user_avatars
+WHERE downloaded_at IS NULL
+  AND (download_attempted_at IS NULL OR download_attempted_at < last_seen_at)
+ORDER BY user_id
+`
+
+func (q *Queries) ListPendingUserAvatars(ctx context.Context) ([]UserAvatar, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingUserAvatars)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UserAvatar{}
+	for rows.Next() {
+		var i UserAvatar
+		if err := rows.Scan(
+			&i.UserID,
+			&i.AvatarUrl,
+			&i.DownloadedAt,
+			&i.Sha256,
+			&i.LastSeenAt,
+			&i.DownloadAttemptedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markDownloadAttempted = `-- name: MarkDownloadAttempted :exec
 UPDATE attachments
 SET download_attempted_at = ?
@@ -331,6 +407,23 @@ type MarkDownloadAttemptedParams struct {
 
 func (q *Queries) MarkDownloadAttempted(ctx context.Context, arg MarkDownloadAttemptedParams) error {
 	_, err := q.db.ExecContext(ctx, markDownloadAttempted, arg.DownloadAttemptedAt, arg.ID)
+	return err
+}
+
+const markGuildIconDownloaded = `-- name: MarkGuildIconDownloaded :exec
+UPDATE guild_icons
+SET downloaded_at = ?, sha256 = ?
+WHERE guild_id = ?
+`
+
+type MarkGuildIconDownloadedParams struct {
+	DownloadedAt sql.NullString `json:"downloaded_at"`
+	Sha256       sql.NullString `json:"sha256"`
+	GuildID      string         `json:"guild_id"`
+}
+
+func (q *Queries) MarkGuildIconDownloaded(ctx context.Context, arg MarkGuildIconDownloadedParams) error {
+	_, err := q.db.ExecContext(ctx, markGuildIconDownloaded, arg.DownloadedAt, arg.Sha256, arg.GuildID)
 	return err
 }
 
@@ -348,6 +441,23 @@ type MarkMessageDeletedParams struct {
 
 func (q *Queries) MarkMessageDeleted(ctx context.Context, arg MarkMessageDeletedParams) error {
 	_, err := q.db.ExecContext(ctx, markMessageDeleted, arg.DeletedAt, arg.LastSeenAt, arg.ID)
+	return err
+}
+
+const markUserAvatarDownloaded = `-- name: MarkUserAvatarDownloaded :exec
+UPDATE user_avatars
+SET downloaded_at = ?, sha256 = ?
+WHERE user_id = ?
+`
+
+type MarkUserAvatarDownloadedParams struct {
+	DownloadedAt sql.NullString `json:"downloaded_at"`
+	Sha256       sql.NullString `json:"sha256"`
+	UserID       string         `json:"user_id"`
+}
+
+func (q *Queries) MarkUserAvatarDownloaded(ctx context.Context, arg MarkUserAvatarDownloadedParams) error {
+	_, err := q.db.ExecContext(ctx, markUserAvatarDownloaded, arg.DownloadedAt, arg.Sha256, arg.UserID)
 	return err
 }
 
@@ -406,6 +516,25 @@ func (q *Queries) UpsertGuild(ctx context.Context, arg UpsertGuildParams) error 
 		arg.IconUrl,
 		arg.UpdatedAt,
 	)
+	return err
+}
+
+const upsertGuildIcon = `-- name: UpsertGuildIcon :exec
+INSERT INTO guild_icons (guild_id, icon_url, last_seen_at)
+VALUES (?, ?, ?)
+ON CONFLICT(guild_id) DO UPDATE SET
+    icon_url = excluded.icon_url,
+    last_seen_at = excluded.last_seen_at
+`
+
+type UpsertGuildIconParams struct {
+	GuildID    string         `json:"guild_id"`
+	IconUrl    string         `json:"icon_url"`
+	LastSeenAt sql.NullString `json:"last_seen_at"`
+}
+
+func (q *Queries) UpsertGuildIcon(ctx context.Context, arg UpsertGuildIconParams) error {
+	_, err := q.db.ExecContext(ctx, upsertGuildIcon, arg.GuildID, arg.IconUrl, arg.LastSeenAt)
 	return err
 }
 
@@ -479,5 +608,24 @@ func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) error {
 		arg.IsBot,
 		arg.UpdatedAt,
 	)
+	return err
+}
+
+const upsertUserAvatar = `-- name: UpsertUserAvatar :exec
+INSERT INTO user_avatars (user_id, avatar_url, last_seen_at)
+VALUES (?, ?, ?)
+ON CONFLICT(user_id) DO UPDATE SET
+    avatar_url = excluded.avatar_url,
+    last_seen_at = excluded.last_seen_at
+`
+
+type UpsertUserAvatarParams struct {
+	UserID     string         `json:"user_id"`
+	AvatarUrl  string         `json:"avatar_url"`
+	LastSeenAt sql.NullString `json:"last_seen_at"`
+}
+
+func (q *Queries) UpsertUserAvatar(ctx context.Context, arg UpsertUserAvatarParams) error {
+	_, err := q.db.ExecContext(ctx, upsertUserAvatar, arg.UserID, arg.AvatarUrl, arg.LastSeenAt)
 	return err
 }

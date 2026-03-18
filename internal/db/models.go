@@ -38,6 +38,15 @@ type Guild struct {
 	UpdatedAt string         `json:"updated_at"`
 }
 
+type GuildIcon struct {
+	GuildID             string         `json:"guild_id"`
+	IconUrl             string         `json:"icon_url"`
+	DownloadedAt        sql.NullString `json:"downloaded_at"`
+	Sha256              sql.NullString `json:"sha256"`
+	LastSeenAt          sql.NullString `json:"last_seen_at"`
+	DownloadAttemptedAt sql.NullString `json:"download_attempted_at"`
+}
+
 type Message struct {
 	ID          string         `json:"id"`
 	ChannelID   string         `json:"channel_id"`
@@ -65,4 +74,13 @@ type User struct {
 	AvatarUrl  sql.NullString `json:"avatar_url"`
 	IsBot      int64          `json:"is_bot"`
 	UpdatedAt  string         `json:"updated_at"`
+}
+
+type UserAvatar struct {
+	UserID              string         `json:"user_id"`
+	AvatarUrl           string         `json:"avatar_url"`
+	DownloadedAt        sql.NullString `json:"downloaded_at"`
+	Sha256              sql.NullString `json:"sha256"`
+	LastSeenAt          sql.NullString `json:"last_seen_at"`
+	DownloadAttemptedAt sql.NullString `json:"download_attempted_at"`
 }

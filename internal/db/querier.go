@@ -18,12 +18,18 @@ type Querier interface {
 	ListAllAttachments(ctx context.Context) ([]Attachment, error)
 	ListDownloadedAttachments(ctx context.Context) ([]Attachment, error)
 	ListPendingAttachments(ctx context.Context) ([]Attachment, error)
+	ListPendingGuildIcons(ctx context.Context) ([]GuildIcon, error)
+	ListPendingUserAvatars(ctx context.Context) ([]UserAvatar, error)
 	MarkDownloadAttempted(ctx context.Context, arg MarkDownloadAttemptedParams) error
+	MarkGuildIconDownloaded(ctx context.Context, arg MarkGuildIconDownloadedParams) error
 	MarkMessageDeleted(ctx context.Context, arg MarkMessageDeletedParams) error
+	MarkUserAvatarDownloaded(ctx context.Context, arg MarkUserAvatarDownloadedParams) error
 	UpsertChannel(ctx context.Context, arg UpsertChannelParams) error
 	UpsertGuild(ctx context.Context, arg UpsertGuildParams) error
+	UpsertGuildIcon(ctx context.Context, arg UpsertGuildIconParams) error
 	UpsertMessage(ctx context.Context, arg UpsertMessageParams) error
 	UpsertUser(ctx context.Context, arg UpsertUserParams) error
+	UpsertUserAvatar(ctx context.Context, arg UpsertUserAvatarParams) error
 }
 
 var _ Querier = (*Queries)(nil)

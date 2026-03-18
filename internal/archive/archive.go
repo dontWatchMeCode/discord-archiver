@@ -56,6 +56,11 @@ func Open(ctx context.Context, path string) (*Archive, error) {
 		return nil, err
 	}
 
+	if err := migrateIconsAvatars(ctx, database); err != nil {
+		database.Close()
+		return nil, err
+	}
+
 	return &Archive{
 		DB:      database,
 		Queries: db.New(database),
@@ -146,6 +151,48 @@ func migrateAttachmentsMedia(ctx context.Context, database *sql.DB) error {
 		if _, err := database.ExecContext(ctx, "ALTER TABLE attachments ADD COLUMN download_attempted_at TEXT"); err != nil {
 			return fmt.Errorf("add attachments.download_attempted_at: %w", err)
 		}
+	}
+
+	return nil
+}
+
+func migrateIconsAvatars(ctx context.Context, database *sql.DB) error {
+	if _, err := database.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS guild_icons (
+			guild_id TEXT PRIMARY KEY REFERENCES guilds(id) ON DELETE CASCADE,
+			icon_url TEXT NOT NULL,
+			downloaded_at TEXT,
+			sha256 TEXT,
+			last_seen_at TEXT,
+			download_attempted_at TEXT
+		)
+	`); err != nil {
+		return fmt.Errorf("create guild_icons table: %w", err)
+	}
+
+	if _, err := database.ExecContext(ctx, `
+		CREATE INDEX IF NOT EXISTS idx_guild_icons_guild ON guild_icons(guild_id)
+	`); err != nil {
+		return fmt.Errorf("create guild_icons index: %w", err)
+	}
+
+	if _, err := database.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS user_avatars (
+			user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+			avatar_url TEXT NOT NULL,
+			downloaded_at TEXT,
+			sha256 TEXT,
+			last_seen_at TEXT,
+			download_attempted_at TEXT
+		)
+	`); err != nil {
+		return fmt.Errorf("create user_avatars table: %w", err)
+	}
+
+	if _, err := database.ExecContext(ctx, `
+		CREATE INDEX IF NOT EXISTS idx_user_avatars_user ON user_avatars(user_id)
+	`); err != nil {
+		return fmt.Errorf("create user_avatars index: %w", err)
 	}
 
 	return nil

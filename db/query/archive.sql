@@ -124,3 +124,41 @@ ORDER BY id;
 UPDATE attachments
 SET download_attempted_at = ?
 WHERE id = ?;
+
+-- name: UpsertGuildIcon :exec
+INSERT INTO guild_icons (guild_id, icon_url, last_seen_at)
+VALUES (?, ?, ?)
+ON CONFLICT(guild_id) DO UPDATE SET
+    icon_url = excluded.icon_url,
+    last_seen_at = excluded.last_seen_at;
+
+-- name: ListPendingGuildIcons :many
+SELECT guild_id, icon_url, downloaded_at, sha256, last_seen_at, download_attempted_at
+FROM guild_icons
+WHERE downloaded_at IS NULL
+  AND (download_attempted_at IS NULL OR download_attempted_at < last_seen_at)
+ORDER BY guild_id;
+
+-- name: MarkGuildIconDownloaded :exec
+UPDATE guild_icons
+SET downloaded_at = ?, sha256 = ?
+WHERE guild_id = ?;
+
+-- name: UpsertUserAvatar :exec
+INSERT INTO user_avatars (user_id, avatar_url, last_seen_at)
+VALUES (?, ?, ?)
+ON CONFLICT(user_id) DO UPDATE SET
+    avatar_url = excluded.avatar_url,
+    last_seen_at = excluded.last_seen_at;
+
+-- name: ListPendingUserAvatars :many
+SELECT user_id, avatar_url, downloaded_at, sha256, last_seen_at, download_attempted_at
+FROM user_avatars
+WHERE downloaded_at IS NULL
+  AND (download_attempted_at IS NULL OR download_attempted_at < last_seen_at)
+ORDER BY user_id;
+
+-- name: MarkUserAvatarDownloaded :exec
+UPDATE user_avatars
+SET downloaded_at = ?, sha256 = ?
+WHERE user_id = ?;
