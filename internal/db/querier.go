@@ -6,10 +6,12 @@ package db
 
 import (
 	"context"
+	"database/sql"
 )
 
 type Querier interface {
 	DeleteAttachmentsForMessage(ctx context.Context, messageID string) error
+	GetAllSha256(ctx context.Context) ([]sql.NullString, error)
 	GetLatestMessageVersion(ctx context.Context, messageID string) (MessageVersion, error)
 	GetLatestMessagesByChannel(ctx context.Context, arg GetLatestMessagesByChannelParams) ([]GetLatestMessagesByChannelRow, error)
 	GetMessageCount(ctx context.Context) (int64, error)

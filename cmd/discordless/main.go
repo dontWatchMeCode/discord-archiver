@@ -109,6 +109,8 @@ func runMedia(args []string) {
 	userAgent := fs.String("user-agent", "", "custom user agent (empty for random browser UA)")
 	skipIcons := fs.Bool("skip-icons", false, "skip guild icon downloads")
 	skipAvatars := fs.Bool("skip-avatars", false, "skip user avatar downloads")
+	orphan := fs.Bool("orphan", false, "list files on disk not in database")
+	gc := fs.Bool("gc", false, "delete orphaned files (files on disk not in database)")
 	fs.Parse(args)
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -124,6 +126,29 @@ func runMedia(args []string) {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
+
+	if *orphan {
+		stats, err := fetcher.FindOrphans(ctx)
+		if err != nil {
+			logger.Error("find orphans failed", "error", err)
+			os.Exit(1)
+		}
+		fmt.Printf("total files: %d, orphans: %d\n", stats.TotalFiles, stats.OrphanCount)
+		for _, path := range stats.Orphans {
+			fmt.Println(path)
+		}
+		return
+	}
+
+	if *gc {
+		removed, err := fetcher.RemoveOrphans(ctx)
+		if err != nil {
+			logger.Error("remove orphans failed", "error", err)
+			os.Exit(1)
+		}
+		fmt.Printf("removed %d orphaned files\n", removed)
+		return
+	}
 
 	if *watch {
 		runWatch(ctx, logger, fetcher, time.Duration(*intervalSec)*time.Second, !*skipIcons, !*skipAvatars)

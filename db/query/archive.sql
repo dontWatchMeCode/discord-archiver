@@ -162,3 +162,10 @@ ORDER BY user_id;
 UPDATE user_avatars
 SET downloaded_at = ?, sha256 = ?
 WHERE user_id = ?;
+
+-- name: GetAllSha256 :many
+SELECT sha256 FROM attachments WHERE sha256 IS NOT NULL AND sha256 != ''
+UNION
+SELECT sha256 FROM guild_icons WHERE sha256 IS NOT NULL AND sha256 != ''
+UNION
+SELECT sha256 FROM user_avatars WHERE sha256 IS NOT NULL AND sha256 != '';

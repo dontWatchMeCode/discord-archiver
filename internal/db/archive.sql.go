@@ -20,6 +20,37 @@ func (q *Queries) DeleteAttachmentsForMessage(ctx context.Context, messageID str
 	return err
 }
 
+const getAllSha256 = `-- name: GetAllSha256 :many
+SELECT sha256 FROM attachments WHERE sha256 IS NOT NULL AND sha256 != ''
+UNION
+SELECT sha256 FROM guild_icons WHERE sha256 IS NOT NULL AND sha256 != ''
+UNION
+SELECT sha256 FROM user_avatars WHERE sha256 IS NOT NULL AND sha256 != ''
+`
+
+func (q *Queries) GetAllSha256(ctx context.Context) ([]sql.NullString, error) {
+	rows, err := q.db.QueryContext(ctx, getAllSha256)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []sql.NullString{}
+	for rows.Next() {
+		var sha256 sql.NullString
+		if err := rows.Scan(&sha256); err != nil {
+			return nil, err
+		}
+		items = append(items, sha256)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getLatestMessageVersion = `-- name: GetLatestMessageVersion :one
 SELECT id, message_id, observed_at, edited_timestamp, content, raw_json
 FROM message_versions
