@@ -179,6 +179,8 @@ func parseGatewayURL(rawURL string) (string, string) {
 }
 
 func nextFrame(data []byte) ([]byte, byte, bool, int, bool, error) {
+	// WebSocket frames start with FIN/opcode, then mask bit plus payload length,
+	// followed by optional extended length and mask key bytes before the payload.
 	if len(data) < 2 {
 		return nil, 0, false, 0, false, nil
 	}

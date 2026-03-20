@@ -66,21 +66,13 @@ func (f *Fetcher) FetchPending(ctx context.Context) (FetchStats, error) {
 	if err != nil {
 		return FetchStats{}, fmt.Errorf("list pending attachments: %w", err)
 	}
-
-	stats := FetchStats{Total: len(attachments)}
-	for _, att := range attachments {
-		if f.delay > 0 {
-			time.Sleep(f.delay)
-		}
+	return fetchPendingItems(attachments, f.delay, func(att db.Attachment) error {
 		if err := f.downloadAttachment(ctx, att); err != nil {
 			f.logger.Warn("download failed", "id", att.ID, "error", err)
-			stats.Failed++
-			continue
+			return err
 		}
-		stats.Downloaded++
-	}
-
-	return stats, nil
+		return nil
+	}), nil
 }
 
 func (f *Fetcher) Recheck(ctx context.Context, forceRedownload bool) (FetchStats, error) {
@@ -157,25 +149,27 @@ func (f *Fetcher) downloadAttachment(ctx context.Context, att db.Attachment) err
 	if att.CanonicalUrl == "" {
 		return fmt.Errorf("empty canonical_url")
 	}
-
-	f.markAttempted(ctx, "id", att.ID, func() error {
-		return f.queries.MarkDownloadAttempted(ctx, db.MarkDownloadAttemptedParams{
-			ID:                  att.ID,
-			DownloadAttemptedAt: nullString(time.Now().UTC().Format(time.RFC3339Nano)),
-		})
-	})
-
-	return f.retryDownload(ctx, "retrying download", []any{"id", att.ID}, func() error {
-		result, err := f.downloadBlob(ctx, att.Url)
-		if err != nil {
-			return err
-		}
-		if err := f.markDownloaded(ctx, att.ID, result.sha256Hash, result.contentType); err != nil {
-			return fmt.Errorf("mark downloaded: %w", err)
-		}
-		f.logger.Info("downloaded attachment", "id", att.ID, "sha256", result.sha256Hash)
-		return nil
-	})
+	return f.downloadAsset(
+		ctx,
+		att.Url,
+		"retrying download",
+		"id",
+		att.ID,
+		[]any{"id", att.ID},
+		func() error {
+			return f.queries.MarkDownloadAttempted(ctx, db.MarkDownloadAttemptedParams{
+				ID:                  att.ID,
+				DownloadAttemptedAt: nullString(time.Now().UTC().Format(time.RFC3339Nano)),
+			})
+		},
+		func(result downloadResult) error {
+			if err := f.markDownloaded(ctx, att.ID, result.sha256Hash, result.contentType); err != nil {
+				return fmt.Errorf("mark downloaded: %w", err)
+			}
+			f.logger.Info("downloaded attachment", "id", att.ID, "sha256", result.sha256Hash)
+			return nil
+		},
+	)
 }
 
 func (f *Fetcher) downloadBlob(ctx context.Context, url string) (downloadResult, error) {
@@ -244,10 +238,36 @@ func (f *Fetcher) blobPath(sha256Hash string) string {
 	return filepath.Join(f.mediaDir, "sha256", sha256Hash[:2], sha256Hash)
 }
 
+func fetchPendingItems[T any](items []T, delay time.Duration, process func(T) error) FetchStats {
+	stats := FetchStats{Total: len(items)}
+	for _, item := range items {
+		if delay > 0 {
+			time.Sleep(delay)
+		}
+		if err := process(item); err != nil {
+			stats.Failed++
+			continue
+		}
+		stats.Downloaded++
+	}
+	return stats
+}
+
 func (f *Fetcher) markAttempted(ctx context.Context, key string, value string, mark func() error) {
 	if err := mark(); err != nil {
 		f.logger.Warn("mark download attempted", key, value, "error", err)
 	}
+}
+
+func (f *Fetcher) downloadAsset(ctx context.Context, url string, retryMessage string, attemptKey string, attemptValue string, attrs []any, markAttempted func() error, markDownloaded func(downloadResult) error) error {
+	f.markAttempted(ctx, attemptKey, attemptValue, markAttempted)
+	return f.retryDownload(ctx, retryMessage, attrs, func() error {
+		result, err := f.downloadBlob(ctx, url)
+		if err != nil {
+			return err
+		}
+		return markDownloaded(result)
+	})
 }
 
 func (f *Fetcher) retryDownload(ctx context.Context, message string, attrs []any, download func() error) error {

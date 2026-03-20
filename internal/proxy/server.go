@@ -12,6 +12,7 @@ import (
 
 	"github.com/elazarl/goproxy"
 
+	"github.com/dontWatchMeCode/discord-archiver/internal/discord"
 	"github.com/dontWatchMeCode/discord-archiver/internal/gateway"
 	"github.com/dontWatchMeCode/discord-archiver/internal/ingest"
 )
@@ -109,7 +110,7 @@ func isDiscordJSONResponse(req *http.Request) bool {
 	if !strings.EqualFold(req.Method, http.MethodGet) {
 		return false
 	}
-	if !isDiscordHost(req.URL.Hostname()) {
+	if !discord.IsKnownHost(req.URL.Hostname()) {
 		return false
 	}
 	path := req.URL.Path
@@ -124,7 +125,7 @@ func isDiscordGatewayHandshake(req *http.Request) bool {
 		return false
 	}
 	host := strings.ToLower(req.URL.Hostname())
-	return strings.Contains(host, "gateway") && isDiscordHost(host)
+	return strings.Contains(host, "gateway") && discord.IsKnownHost(host)
 }
 
 func isWebSocketUpgrade(resp *http.Response) bool {
@@ -132,16 +133,6 @@ func isWebSocketUpgrade(resp *http.Response) bool {
 		return false
 	}
 	return resp.StatusCode == http.StatusSwitchingProtocols && strings.Contains(strings.ToLower(resp.Header.Get("Upgrade")), "websocket")
-}
-
-func isDiscordHost(host string) bool {
-	host = strings.ToLower(host)
-	for _, suffix := range []string{"discord.com", "discord.gg", "discord.net", "discordapp.com", "discordapp.net"} {
-		if host == suffix || strings.HasSuffix(host, "."+suffix) {
-			return true
-		}
-	}
-	return false
 }
 
 func isGuildMetadataURL(u *url.URL) bool {

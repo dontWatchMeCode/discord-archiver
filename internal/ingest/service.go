@@ -74,8 +74,8 @@ func (s *Service) IngestRESTMessages(ctx context.Context, requestURL string, res
 }
 
 func (s *Service) ingestRESTMessagesForChannel(ctx context.Context, channelID string, responseBody []byte, observedAt time.Time) (int, error) {
-	trimmed := strings.TrimSpace(string(responseBody))
-	if trimmed == "" || trimmed == "null" {
+	trimmed, ok := nonNullJSONBody(responseBody)
+	if !ok {
 		return 0, nil
 	}
 
@@ -119,8 +119,7 @@ func (s *Service) ingestRESTMessagesForChannel(ctx context.Context, channelID st
 }
 
 func (s *Service) IngestRESTGuild(ctx context.Context, guildID string, responseBody []byte, observedAt time.Time) (int, error) {
-	trimmed := strings.TrimSpace(string(responseBody))
-	if trimmed == "" || trimmed == "null" {
+	if _, ok := nonNullJSONBody(responseBody); !ok {
 		return 0, nil
 	}
 
@@ -144,8 +143,7 @@ func (s *Service) IngestRESTGuild(ctx context.Context, guildID string, responseB
 }
 
 func (s *Service) IngestRESTGuildProfile(ctx context.Context, guildID string, responseBody []byte, observedAt time.Time) (int, error) {
-	trimmed := strings.TrimSpace(string(responseBody))
-	if trimmed == "" || trimmed == "null" {
+	if _, ok := nonNullJSONBody(responseBody); !ok {
 		return 0, nil
 	}
 
@@ -168,8 +166,7 @@ func (s *Service) IngestRESTGuildProfile(ctx context.Context, guildID string, re
 }
 
 func (s *Service) IngestRESTGuildList(ctx context.Context, responseBody []byte, observedAt time.Time) (int, error) {
-	trimmed := strings.TrimSpace(string(responseBody))
-	if trimmed == "" || trimmed == "null" {
+	if _, ok := nonNullJSONBody(responseBody); !ok {
 		return 0, nil
 	}
 
@@ -196,8 +193,7 @@ func (s *Service) IngestRESTGuildList(ctx context.Context, responseBody []byte, 
 }
 
 func (s *Service) IngestGatewayPayload(ctx context.Context, payload []byte, observedAt time.Time) (int, error) {
-	trimmed := strings.TrimSpace(string(payload))
-	if trimmed == "" || trimmed == "null" {
+	if _, ok := nonNullJSONBody(payload); !ok {
 		return 0, nil
 	}
 
@@ -214,54 +210,45 @@ func (s *Service) IngestGatewayPayload(ctx context.Context, payload []byte, obse
 		return 0, fmt.Errorf("decode READY payload: %w", err)
 	}
 
-	tx, err := s.archive.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("begin gateway transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	queries := s.archive.Queries.WithTx(tx)
-	observedAtText := observedAt.UTC().Format(time.RFC3339Nano)
 	count := 0
+	err := s.withArchiveTx(ctx, observedAt, "gateway transaction", func(queries *db.Queries, observedAtText string) error {
+		for _, guild := range ready.Guilds {
+			guildModel := discord.Guild{
+				ID:         guild.ID,
+				Properties: &guild.Properties,
+			}
+			if err := s.upsertGuildTx(ctx, queries, guildModel, observedAtText); err != nil {
+				return err
+			}
+			count++
 
-	for _, guild := range ready.Guilds {
-		guildModel := discord.Guild{
-			ID:         guild.ID,
-			Properties: &guild.Properties,
-		}
-		if err := s.upsertGuildTx(ctx, queries, guildModel, observedAtText); err != nil {
-			return count, err
-		}
-		count++
+			for _, channel := range guild.Channels {
+				channel.GuildID = guild.ID
+				if err := s.upsertChannelTx(ctx, queries, channel, observedAtText); err != nil {
+					return err
+				}
+			}
 
-		for _, channel := range guild.Channels {
-			channel.GuildID = guild.ID
-			if err := s.upsertChannelTx(ctx, queries, channel, observedAtText); err != nil {
-				return count, err
+			for _, thread := range guild.Threads {
+				if err := s.upsertChannelTx(ctx, queries, discord.Channel{
+					ID:      thread.ID,
+					GuildID: guild.ID,
+					Name:    thread.Name,
+				}, observedAtText); err != nil {
+					return err
+				}
 			}
 		}
-
-		for _, thread := range guild.Threads {
-			if err := s.upsertChannelTx(ctx, queries, discord.Channel{
-				ID:      thread.ID,
-				GuildID: guild.ID,
-				Name:    thread.Name,
-			}, observedAtText); err != nil {
-				return count, err
-			}
-		}
+		return nil
+	})
+	if err != nil {
+		return count, err
 	}
-
-	if err := tx.Commit(); err != nil {
-		return count, fmt.Errorf("commit gateway transaction: %w", err)
-	}
-
 	return count, nil
 }
 
 func (s *Service) IngestRESTGuildChannels(ctx context.Context, guildID string, responseBody []byte, observedAt time.Time) (int, error) {
-	trimmed := strings.TrimSpace(string(responseBody))
-	if trimmed == "" || trimmed == "null" {
+	if _, ok := nonNullJSONBody(responseBody); !ok {
 		return 0, nil
 	}
 
@@ -288,8 +275,7 @@ func (s *Service) IngestRESTGuildChannels(ctx context.Context, guildID string, r
 }
 
 func (s *Service) IngestRESTChannel(ctx context.Context, responseBody []byte, observedAt time.Time) (int, error) {
-	trimmed := strings.TrimSpace(string(responseBody))
-	if trimmed == "" || trimmed == "null" {
+	if _, ok := nonNullJSONBody(responseBody); !ok {
 		return 0, nil
 	}
 
@@ -312,46 +298,63 @@ func (s *Service) ingestMessage(ctx context.Context, message discord.Message, ob
 		return err
 	}
 
-	tx, err := s.archive.DB.BeginTx(ctx, nil)
+	rawJSON, err := json.Marshal(message)
 	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
+		return fmt.Errorf("marshal message json: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
 
-	queries := s.archive.Queries.WithTx(tx)
-	observedAtText := observedAt.UTC().Format(time.RFC3339Nano)
+	return s.withArchiveTx(ctx, observedAt, "message transaction", func(queries *db.Queries, observedAtText string) error {
+		if err := s.upsertMessageContextTx(ctx, queries, message, observedAtText); err != nil {
+			return err
+		}
+		if err := s.upsertMessageAuthorTx(ctx, queries, message.Author, observedAtText); err != nil {
+			return err
+		}
+		if err := s.upsertMessageRecordTx(ctx, queries, message, createdAt, observedAtText, string(rawJSON)); err != nil {
+			return err
+		}
+		return s.replaceMessageAttachmentsTx(ctx, queries, message, observedAtText)
+	})
+}
 
+func (s *Service) upsertMessageContextTx(ctx context.Context, queries *db.Queries, message discord.Message, observedAtText string) error {
 	if message.GuildID != "" {
 		if err := s.upsertGuildTx(ctx, queries, discord.Guild{ID: message.GuildID}, observedAtText); err != nil {
 			return err
 		}
 	}
-
 	if err := s.upsertChannelTx(ctx, queries, discord.Channel{ID: message.ChannelID, GuildID: message.GuildID}, observedAtText); err != nil {
 		return err
 	}
+	return nil
+}
 
-	avatarURL := avatarURL(message.Author.ID, message.Author.Avatar)
+func (s *Service) upsertMessageAuthorTx(ctx context.Context, queries *db.Queries, author discord.User, observedAtText string) error {
+	avatarURL := discord.UserAvatarURL(author.ID, author.Avatar)
 	if err := queries.UpsertUser(ctx, db.UpsertUserParams{
-		ID:         message.Author.ID,
-		Username:   nullString(message.Author.Username),
-		GlobalName: nullString(message.Author.GlobalName),
+		ID:         author.ID,
+		Username:   nullString(author.Username),
+		GlobalName: nullString(author.GlobalName),
 		AvatarUrl:  nullString(avatarURL),
-		IsBot:      boolToInt64(message.Author.Bot),
+		IsBot:      boolToInt64(author.Bot),
 		UpdatedAt:  observedAtText,
 	}); err != nil {
 		return fmt.Errorf("upsert user: %w", err)
 	}
-	if avatarURL != "" {
-		if err := queries.UpsertUserAvatar(ctx, db.UpsertUserAvatarParams{
-			UserID:     message.Author.ID,
-			AvatarUrl:  avatarURL,
-			LastSeenAt: nullString(observedAtText),
-		}); err != nil {
-			return fmt.Errorf("upsert user avatar: %w", err)
-		}
+	if avatarURL == "" {
+		return nil
 	}
+	if err := queries.UpsertUserAvatar(ctx, db.UpsertUserAvatarParams{
+		UserID:     author.ID,
+		AvatarUrl:  avatarURL,
+		LastSeenAt: nullString(observedAtText),
+	}); err != nil {
+		return fmt.Errorf("upsert user avatar: %w", err)
+	}
+	return nil
+}
 
+func (s *Service) upsertMessageRecordTx(ctx context.Context, queries *db.Queries, message discord.Message, createdAt time.Time, observedAtText string, rawJSON string) error {
 	if err := queries.UpsertMessage(ctx, db.UpsertMessageParams{
 		ID:          message.ID,
 		ChannelID:   message.ChannelID,
@@ -363,20 +366,13 @@ func (s *Service) ingestMessage(ctx context.Context, message discord.Message, ob
 	}); err != nil {
 		return fmt.Errorf("upsert message: %w", err)
 	}
+	return insertVersionIfChanged(ctx, queries, message, observedAtText, rawJSON)
+}
 
-	rawJSON, err := json.Marshal(message)
-	if err != nil {
-		return fmt.Errorf("marshal message json: %w", err)
-	}
-
-	if err := insertVersionIfChanged(ctx, queries, message, observedAtText, string(rawJSON)); err != nil {
-		return err
-	}
-
+func (s *Service) replaceMessageAttachmentsTx(ctx context.Context, queries *db.Queries, message discord.Message, observedAtText string) error {
 	if err := queries.DeleteAttachmentsForMessage(ctx, message.ID); err != nil {
 		return fmt.Errorf("delete attachments: %w", err)
 	}
-
 	for _, attachment := range message.Attachments {
 		if attachment.ID == "" || attachment.URL == "" {
 			continue
@@ -398,11 +394,6 @@ func (s *Service) ingestMessage(ctx context.Context, message discord.Message, ob
 			return fmt.Errorf("insert attachment: %w", err)
 		}
 	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit transaction: %w", err)
-	}
-
 	return nil
 }
 
@@ -482,68 +473,23 @@ func insertVersionIfChanged(ctx context.Context, queries *db.Queries, message di
 }
 
 func parseChannelMessagesURL(requestURL string) (string, bool) {
-	parsed, ok := parseDiscordURL(requestURL)
-	if !ok {
-		return "", false
-	}
-
-	match := channelMessagesPath.FindStringSubmatch(parsed.Path)
-	if len(match) != 2 {
-		return "", false
-	}
-	return match[1], true
+	return parseDiscordPathParam(requestURL, channelMessagesPath)
 }
 
 func parseGuildChannelsURL(requestURL string) (string, bool) {
-	parsed, ok := parseDiscordURL(requestURL)
-	if !ok {
-		return "", false
-	}
-
-	match := guildChannelsPath.FindStringSubmatch(parsed.Path)
-	if len(match) != 2 {
-		return "", false
-	}
-	return match[1], true
+	return parseDiscordPathParam(requestURL, guildChannelsPath)
 }
 
 func parseGuildURL(requestURL string) (string, bool) {
-	parsed, ok := parseDiscordURL(requestURL)
-	if !ok {
-		return "", false
-	}
-
-	match := guildPath.FindStringSubmatch(parsed.Path)
-	if len(match) != 2 {
-		return "", false
-	}
-	return match[1], true
+	return parseDiscordPathParam(requestURL, guildPath)
 }
 
 func parseGuildProfileURL(requestURL string) (string, bool) {
-	parsed, ok := parseDiscordURL(requestURL)
-	if !ok {
-		return "", false
-	}
-
-	match := guildProfilePath.FindStringSubmatch(parsed.Path)
-	if len(match) != 2 {
-		return "", false
-	}
-	return match[1], true
+	return parseDiscordPathParam(requestURL, guildProfilePath)
 }
 
 func parseChannelURL(requestURL string) (string, bool) {
-	parsed, ok := parseDiscordURL(requestURL)
-	if !ok {
-		return "", false
-	}
-
-	match := channelPath.FindStringSubmatch(parsed.Path)
-	if len(match) != 2 {
-		return "", false
-	}
-	return match[1], true
+	return parseDiscordPathParam(requestURL, channelPath)
 }
 
 func parseUserGuildsURL(requestURL string) bool {
@@ -552,6 +498,18 @@ func parseUserGuildsURL(requestURL string) bool {
 		return false
 	}
 	return userGuildsPath.MatchString(parsed.Path)
+}
+
+func parseDiscordPathParam(requestURL string, pattern *regexp.Regexp) (string, bool) {
+	parsed, ok := parseDiscordURL(requestURL)
+	if !ok {
+		return "", false
+	}
+	match := pattern.FindStringSubmatch(parsed.Path)
+	if len(match) != 2 {
+		return "", false
+	}
+	return match[1], true
 }
 
 func parseDiscordURL(requestURL string) (*url.URL, bool) {
@@ -564,27 +522,33 @@ func parseDiscordURL(requestURL string) (*url.URL, bool) {
 		return nil, false
 	}
 
-	if !isDiscordRESTHost(parsed.Hostname()) {
+	if !discord.IsKnownHost(parsed.Hostname()) {
 		return nil, false
 	}
 	return parsed, true
 }
 
-func isDiscordRESTHost(host string) bool {
-	host = strings.ToLower(host)
-	for _, suffix := range []string{"discord.com", "discord.gg", "discord.net", "discordapp.com", "discordapp.net"} {
-		if host == suffix || strings.HasSuffix(host, "."+suffix) {
-			return true
-		}
+func nonNullJSONBody(body []byte) (string, bool) {
+	trimmed := strings.TrimSpace(string(body))
+	if trimmed == "" || trimmed == "null" {
+		return "", false
 	}
-	return false
+	return trimmed, true
 }
 
-func avatarURL(userID string, avatarHash string) string {
-	if userID == "" || avatarHash == "" {
-		return ""
+func (s *Service) withArchiveTx(ctx context.Context, observedAt time.Time, opName string, run func(queries *db.Queries, observedAtText string) error) error {
+	tx, err := s.archive.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin %s: %w", opName, err)
 	}
-	return fmt.Sprintf("https://cdn.discordapp.com/avatars/%s/%s.png", userID, avatarHash)
+	defer func() { _ = tx.Rollback() }()
+	if err := run(s.archive.Queries.WithTx(tx), observedAt.UTC().Format(time.RFC3339Nano)); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit %s: %w", opName, err)
+	}
+	return nil
 }
 
 func nullString(value string) sql.NullString {

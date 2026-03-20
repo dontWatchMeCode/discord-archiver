@@ -87,15 +87,8 @@ func applySchema(ctx context.Context, database *sql.DB) error {
 }
 
 func migrateAttachmentsCanonicalURL(ctx context.Context, database *sql.DB) error {
-	hasColumn, err := tableHasColumn(ctx, database, "attachments", "canonical_url")
-	if err != nil {
-		return fmt.Errorf("inspect attachments schema: %w", err)
-	}
-
-	if !hasColumn {
-		if _, err := database.ExecContext(ctx, "ALTER TABLE attachments ADD COLUMN canonical_url TEXT"); err != nil {
-			return fmt.Errorf("add attachments.canonical_url column: %w", err)
-		}
+	if err := ensureColumn(ctx, database, "attachments", "canonical_url", "TEXT"); err != nil {
+		return fmt.Errorf("ensure attachments.canonical_url column: %w", err)
 	}
 
 	if _, err := database.ExecContext(ctx, `
@@ -113,44 +106,20 @@ func migrateAttachmentsCanonicalURL(ctx context.Context, database *sql.DB) error
 }
 
 func migrateAttachmentsMedia(ctx context.Context, database *sql.DB) error {
-	hasDownloadedAt, err := tableHasColumn(ctx, database, "attachments", "downloaded_at")
-	if err != nil {
-		return fmt.Errorf("inspect attachments.downloaded_at: %w", err)
-	}
-	if !hasDownloadedAt {
-		if _, err := database.ExecContext(ctx, "ALTER TABLE attachments ADD COLUMN downloaded_at TEXT"); err != nil {
-			return fmt.Errorf("add attachments.downloaded_at: %w", err)
-		}
+	if err := ensureColumn(ctx, database, "attachments", "downloaded_at", "TEXT"); err != nil {
+		return fmt.Errorf("ensure attachments.downloaded_at column: %w", err)
 	}
 
-	hasSha256, err := tableHasColumn(ctx, database, "attachments", "sha256")
-	if err != nil {
-		return fmt.Errorf("inspect attachments.sha256: %w", err)
-	}
-	if !hasSha256 {
-		if _, err := database.ExecContext(ctx, "ALTER TABLE attachments ADD COLUMN sha256 TEXT"); err != nil {
-			return fmt.Errorf("add attachments.sha256: %w", err)
-		}
+	if err := ensureColumn(ctx, database, "attachments", "sha256", "TEXT"); err != nil {
+		return fmt.Errorf("ensure attachments.sha256 column: %w", err)
 	}
 
-	hasLastSeenAt, err := tableHasColumn(ctx, database, "attachments", "last_seen_at")
-	if err != nil {
-		return fmt.Errorf("inspect attachments.last_seen_at: %w", err)
-	}
-	if !hasLastSeenAt {
-		if _, err := database.ExecContext(ctx, "ALTER TABLE attachments ADD COLUMN last_seen_at TEXT"); err != nil {
-			return fmt.Errorf("add attachments.last_seen_at: %w", err)
-		}
+	if err := ensureColumn(ctx, database, "attachments", "last_seen_at", "TEXT"); err != nil {
+		return fmt.Errorf("ensure attachments.last_seen_at column: %w", err)
 	}
 
-	hasDownloadAttemptedAt, err := tableHasColumn(ctx, database, "attachments", "download_attempted_at")
-	if err != nil {
-		return fmt.Errorf("inspect attachments.download_attempted_at: %w", err)
-	}
-	if !hasDownloadAttemptedAt {
-		if _, err := database.ExecContext(ctx, "ALTER TABLE attachments ADD COLUMN download_attempted_at TEXT"); err != nil {
-			return fmt.Errorf("add attachments.download_attempted_at: %w", err)
-		}
+	if err := ensureColumn(ctx, database, "attachments", "download_attempted_at", "TEXT"); err != nil {
+		return fmt.Errorf("ensure attachments.download_attempted_at column: %w", err)
 	}
 
 	return nil
@@ -227,6 +196,18 @@ func tableHasColumn(ctx context.Context, database *sql.DB, tableName string, col
 	}
 
 	return false, nil
+}
+
+func ensureColumn(ctx context.Context, database *sql.DB, tableName string, columnName string, columnType string) error {
+	hasColumn, err := tableHasColumn(ctx, database, tableName, columnName)
+	if err != nil {
+		return err
+	}
+	if hasColumn {
+		return nil
+	}
+	_, err = database.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", tableName, columnName, columnType))
+	return err
 }
 
 func ensureParentDir(path string) error {
