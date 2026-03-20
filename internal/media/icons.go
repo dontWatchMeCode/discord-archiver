@@ -3,7 +3,6 @@ package media
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/dontWatchMeCode/discord-archiver/internal/db"
 )
@@ -47,13 +46,13 @@ func (f *Fetcher) downloadGuildIcon(ctx context.Context, icon db.GuildIcon) erro
 		func() error {
 			_, err := f.db.ExecContext(ctx,
 				"UPDATE guild_icons SET download_attempted_at = ? WHERE guild_id = ?",
-				time.Now().UTC().Format(time.RFC3339Nano), icon.GuildID,
+				nowText(), icon.GuildID,
 			)
 			return err
 		},
 		func(result downloadResult) error {
 			if err := f.queries.MarkGuildIconDownloaded(ctx, db.MarkGuildIconDownloadedParams{
-				DownloadedAt: nullString(time.Now().UTC().Format(time.RFC3339Nano)),
+				DownloadedAt: nullString(nowText()),
 				Sha256:       nullString(result.sha256Hash),
 				GuildID:      icon.GuildID,
 			}); err != nil {
@@ -76,13 +75,13 @@ func (f *Fetcher) downloadUserAvatar(ctx context.Context, avatar db.UserAvatar) 
 		func() error {
 			_, err := f.db.ExecContext(ctx,
 				"UPDATE user_avatars SET download_attempted_at = ? WHERE user_id = ?",
-				time.Now().UTC().Format(time.RFC3339Nano), avatar.UserID,
+				nowText(), avatar.UserID,
 			)
 			return err
 		},
 		func(result downloadResult) error {
 			if err := f.queries.MarkUserAvatarDownloaded(ctx, db.MarkUserAvatarDownloadedParams{
-				DownloadedAt: nullString(time.Now().UTC().Format(time.RFC3339Nano)),
+				DownloadedAt: nullString(nowText()),
 				Sha256:       nullString(result.sha256Hash),
 				UserID:       avatar.UserID,
 			}); err != nil {

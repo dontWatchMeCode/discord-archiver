@@ -46,6 +46,9 @@ func NewServer(listen string, logger *slog.Logger, processor *ingest.Processor, 
 				logger.Warn("gateway body is not read-writable", "url", resp.Request.URL.String())
 				return resp
 			}
+			// After a successful websocket upgrade, goproxy keeps using resp.Body as the
+			// bidirectional tunnel. Wrapping that stream lets us inspect server frames
+			// without changing how the upgraded connection behaves.
 			resp.Body = &gateway.TapReadWriter{
 				Inner: readWriter,
 				CloseFunc: func() error {

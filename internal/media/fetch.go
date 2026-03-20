@@ -120,16 +120,12 @@ func (f *Fetcher) Recheck(ctx context.Context, forceRedownload bool) (FetchStats
 			continue
 		}
 
-		hash := sha256.New()
-		_, err = io.Copy(hash, file)
-		file.Close()
+		actualHash, err := fileSHA256(file)
 		if err != nil {
 			f.logger.Warn("hash blob", "id", att.ID, "error", err)
 			stats.Failed++
 			continue
 		}
-
-		actualHash := hex.EncodeToString(hash.Sum(nil))
 		if actualHash != expectedHash {
 			f.logger.Warn("hash mismatch", "id", att.ID, "expected", expectedHash, "actual", actualHash)
 			if err := f.markMissing(ctx, att.ID); err != nil {
@@ -143,6 +139,16 @@ func (f *Fetcher) Recheck(ctx context.Context, forceRedownload bool) (FetchStats
 	}
 
 	return stats, nil
+}
+
+func fileSHA256(file *os.File) (string, error) {
+	defer file.Close()
+
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func (f *Fetcher) downloadAttachment(ctx context.Context, att db.Attachment) error {
@@ -292,12 +298,16 @@ func (f *Fetcher) retryDownload(ctx context.Context, message string, attrs []any
 func (f *Fetcher) markDownloaded(ctx context.Context, id string, sha256Hash string, contentType string) error {
 	_, err := f.db.ExecContext(ctx,
 		"UPDATE attachments SET downloaded_at = ?, sha256 = ?, content_type = COALESCE(?, content_type) WHERE id = ?",
-		time.Now().UTC().Format(time.RFC3339Nano),
+		nowText(),
 		sha256Hash,
 		nullString(contentType),
 		id,
 	)
 	return err
+}
+
+func nowText() string {
+	return time.Now().UTC().Format(time.RFC3339Nano)
 }
 
 func (f *Fetcher) markMissing(ctx context.Context, id string) error {

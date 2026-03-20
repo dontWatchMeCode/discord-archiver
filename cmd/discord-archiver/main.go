@@ -213,18 +213,14 @@ func fetchAll(ctx context.Context, logger *slog.Logger, fetcher *media.Fetcher, 
 	if err != nil {
 		return total, fmt.Errorf("fetch attachments: %w", err)
 	}
-	total.Total += stats.Total
-	total.Downloaded += stats.Downloaded
-	total.Failed += stats.Failed
+	addFetchStats(&total, stats)
 
 	if includeIcons {
 		stats, err = fetcher.FetchGuildIcons(ctx)
 		if err != nil {
 			logger.Warn("fetch guild icons failed", "error", err)
 		} else {
-			total.Total += stats.Total
-			total.Downloaded += stats.Downloaded
-			total.Failed += stats.Failed
+			addFetchStats(&total, stats)
 		}
 	}
 
@@ -233,13 +229,18 @@ func fetchAll(ctx context.Context, logger *slog.Logger, fetcher *media.Fetcher, 
 		if err != nil {
 			logger.Warn("fetch user avatars failed", "error", err)
 		} else {
-			total.Total += stats.Total
-			total.Downloaded += stats.Downloaded
-			total.Failed += stats.Failed
+			addFetchStats(&total, stats)
 		}
 	}
 
 	return total, nil
+}
+
+func addFetchStats(total *media.FetchStats, stats media.FetchStats) {
+	total.Total += stats.Total
+	total.Downloaded += stats.Downloaded
+	total.Skipped += stats.Skipped
+	total.Failed += stats.Failed
 }
 
 func runServe(args []string) {

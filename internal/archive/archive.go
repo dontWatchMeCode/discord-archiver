@@ -31,33 +31,47 @@ func Open(ctx context.Context, path string) (*Archive, error) {
 		return nil, fmt.Errorf("open sqlite database: %w", err)
 	}
 
-	if _, err := database.ExecContext(ctx, "PRAGMA foreign_keys = ON;"); err != nil {
-		database.Close()
-		return nil, fmt.Errorf("enable foreign keys: %w", err)
-	}
-
-	if _, err := database.ExecContext(ctx, "PRAGMA journal_mode = WAL;"); err != nil {
-		database.Close()
-		return nil, fmt.Errorf("enable wal mode: %w", err)
-	}
-
-	if err := applySchema(ctx, database); err != nil {
-		database.Close()
+	if err := runOpenStep(database, func() error {
+		_, err := database.ExecContext(ctx, "PRAGMA foreign_keys = ON;")
+		if err != nil {
+			return fmt.Errorf("enable foreign keys: %w", err)
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 
-	if err := migrateAttachmentsCanonicalURL(ctx, database); err != nil {
-		database.Close()
+	if err := runOpenStep(database, func() error {
+		_, err := database.ExecContext(ctx, "PRAGMA journal_mode = WAL;")
+		if err != nil {
+			return fmt.Errorf("enable wal mode: %w", err)
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 
-	if err := migrateAttachmentsMedia(ctx, database); err != nil {
-		database.Close()
+	if err := runOpenStep(database, func() error {
+		return applySchema(ctx, database)
+	}); err != nil {
 		return nil, err
 	}
 
-	if err := migrateIconsAvatars(ctx, database); err != nil {
-		database.Close()
+	if err := runOpenStep(database, func() error {
+		return migrateAttachmentsCanonicalURL(ctx, database)
+	}); err != nil {
+		return nil, err
+	}
+
+	if err := runOpenStep(database, func() error {
+		return migrateAttachmentsMedia(ctx, database)
+	}); err != nil {
+		return nil, err
+	}
+
+	if err := runOpenStep(database, func() error {
+		return migrateIconsAvatars(ctx, database)
+	}); err != nil {
 		return nil, err
 	}
 
@@ -65,6 +79,14 @@ func Open(ctx context.Context, path string) (*Archive, error) {
 		DB:      database,
 		Queries: db.New(database),
 	}, nil
+}
+
+func runOpenStep(database *sql.DB, step func() error) error {
+	if err := step(); err != nil {
+		database.Close()
+		return err
+	}
+	return nil
 }
 
 func (a *Archive) Close() error {
