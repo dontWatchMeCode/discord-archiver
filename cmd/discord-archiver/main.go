@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -292,6 +293,12 @@ func runServe(args []string) {
 
 	logger.Info("starting media watcher", "interval", fmt.Sprintf("%ds", *mediaOpts.intervalSec))
 	runWatch(ctx, logger, fetcher, time.Duration(*mediaOpts.intervalSec)*time.Second, !*mediaOpts.skipIcons, !*mediaOpts.skipAvatars)
+
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer shutdownCancel()
+	if err := proxyServer.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.Canceled) {
+		logger.Warn("proxy shutdown failed", "error", err)
+	}
 }
 
 func runWatch(ctx context.Context, logger *slog.Logger, fetcher *media.Fetcher, interval time.Duration, includeIcons bool, includeAvatars bool) {

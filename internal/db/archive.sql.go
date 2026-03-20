@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const deleteAttachmentsForMessage = `-- name: DeleteAttachmentsForMessage :exec
@@ -17,6 +18,33 @@ WHERE message_id = ?
 
 func (q *Queries) DeleteAttachmentsForMessage(ctx context.Context, messageID string) error {
 	_, err := q.db.ExecContext(ctx, deleteAttachmentsForMessage, messageID)
+	return err
+}
+
+const deleteOtherAttachmentsForMessage = `-- name: DeleteOtherAttachmentsForMessage :exec
+DELETE FROM attachments
+WHERE message_id = ?
+  AND id NOT IN (/*SLICE:attachment_ids*/?)
+`
+
+type DeleteOtherAttachmentsForMessageParams struct {
+	MessageID     string   `json:"message_id"`
+	AttachmentIds []string `json:"attachment_ids"`
+}
+
+func (q *Queries) DeleteOtherAttachmentsForMessage(ctx context.Context, arg DeleteOtherAttachmentsForMessageParams) error {
+	query := deleteOtherAttachmentsForMessage
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.MessageID)
+	if len(arg.AttachmentIds) > 0 {
+		for _, v := range arg.AttachmentIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:attachment_ids*/?", strings.Repeat(",?", len(arg.AttachmentIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:attachment_ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
 	return err
 }
 
@@ -555,6 +583,18 @@ INSERT INTO guild_icons (guild_id, icon_url, last_seen_at)
 VALUES (?, ?, ?)
 ON CONFLICT(guild_id) DO UPDATE SET
     icon_url = excluded.icon_url,
+    downloaded_at = CASE
+        WHEN guild_icons.icon_url != excluded.icon_url THEN NULL
+        ELSE guild_icons.downloaded_at
+    END,
+    sha256 = CASE
+        WHEN guild_icons.icon_url != excluded.icon_url THEN NULL
+        ELSE guild_icons.sha256
+    END,
+    download_attempted_at = CASE
+        WHEN guild_icons.icon_url != excluded.icon_url THEN NULL
+        ELSE guild_icons.download_attempted_at
+    END,
     last_seen_at = excluded.last_seen_at
 `
 
@@ -647,6 +687,18 @@ INSERT INTO user_avatars (user_id, avatar_url, last_seen_at)
 VALUES (?, ?, ?)
 ON CONFLICT(user_id) DO UPDATE SET
     avatar_url = excluded.avatar_url,
+    downloaded_at = CASE
+        WHEN user_avatars.avatar_url != excluded.avatar_url THEN NULL
+        ELSE user_avatars.downloaded_at
+    END,
+    sha256 = CASE
+        WHEN user_avatars.avatar_url != excluded.avatar_url THEN NULL
+        ELSE user_avatars.sha256
+    END,
+    download_attempted_at = CASE
+        WHEN user_avatars.avatar_url != excluded.avatar_url THEN NULL
+        ELSE user_avatars.download_attempted_at
+    END,
     last_seen_at = excluded.last_seen_at
 `
 

@@ -66,11 +66,11 @@ func (f *Fetcher) FetchPending(ctx context.Context) (FetchStats, error) {
 	if err != nil {
 		return FetchStats{}, fmt.Errorf("list pending attachments: %w", err)
 	}
-	return runPendingDownloads(attachments, f.delay, func(att db.Attachment) error {
+	return runPendingDownloads(ctx, attachments, f.delay, func(att db.Attachment) error {
 		return f.downloadAttachment(ctx, att)
 	}, func(att db.Attachment, err error) {
 		f.logger.Warn("download failed", "id", att.ID, "error", err)
-	}), nil
+	})
 }
 
 func (f *Fetcher) Recheck(ctx context.Context, forceRedownload bool) (FetchStats, error) {
@@ -276,11 +276,14 @@ func (f *Fetcher) blobPath(sha256Hash string) string {
 	return filepath.Join(f.mediaDir, "sha256", sha256Hash[:2], sha256Hash)
 }
 
-func runPendingDownloads[T any](items []T, delay time.Duration, process func(T) error, logFailure func(T, error)) FetchStats {
+func runPendingDownloads[T any](ctx context.Context, items []T, delay time.Duration, process func(T) error, logFailure func(T, error)) (FetchStats, error) {
 	stats := FetchStats{Total: len(items)}
 	for _, item := range items {
-		if delay > 0 {
-			time.Sleep(delay)
+		if err := ctx.Err(); err != nil {
+			return stats, err
+		}
+		if err := sleepContext(ctx, delay); err != nil {
+			return stats, err
 		}
 		if err := process(item); err != nil {
 			if logFailure != nil {
@@ -291,7 +294,7 @@ func runPendingDownloads[T any](items []T, delay time.Duration, process func(T) 
 		}
 		stats.Downloaded++
 	}
-	return stats
+	return stats, nil
 }
 
 func (f *Fetcher) markAttempted(key string, value string, mark func() error) {
@@ -316,7 +319,9 @@ func (f *Fetcher) retryDownload(ctx context.Context, message string, attrs []any
 	for attempt := 0; attempt <= f.retries; attempt++ {
 		if attempt > 0 {
 			f.logger.Debug(message, append(attrs, "attempt", attempt)...)
-			time.Sleep(500 * time.Millisecond)
+			if err := sleepContext(ctx, 500*time.Millisecond); err != nil {
+				return err
+			}
 		}
 
 		lastErr = download()
@@ -328,6 +333,20 @@ func (f *Fetcher) retryDownload(ctx context.Context, message string, attrs []any
 		}
 	}
 	return lastErr
+}
+
+func sleepContext(ctx context.Context, delay time.Duration) error {
+	if delay <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (f *Fetcher) markDownloaded(ctx context.Context, id string, sha256Hash string, contentType string) error {

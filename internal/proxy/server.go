@@ -2,7 +2,9 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -18,9 +20,10 @@ import (
 )
 
 type Server struct {
-	proxy  *goproxy.ProxyHttpServer
-	logger *slog.Logger
-	listen string
+	proxy      *goproxy.ProxyHttpServer
+	logger     *slog.Logger
+	listen     string
+	httpServer *http.Server
 }
 
 func NewServer(listen string, logger *slog.Logger, processor *ingest.Processor, verbose bool, ca tls.Certificate) *Server {
@@ -122,7 +125,19 @@ func readAndRestoreResponseBody(resp *http.Response) ([]byte, error) {
 
 func (s *Server) ListenAndServe() error {
 	s.logger.Info("starting proxy", "listen", s.listen)
-	return http.ListenAndServe(s.listen, s.proxy)
+	s.httpServer = &http.Server{Addr: s.listen, Handler: s.proxy}
+	err := s.httpServer.ListenAndServe()
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+func (s *Server) Shutdown(ctx context.Context) error {
+	if s == nil || s.httpServer == nil {
+		return nil
+	}
+	return s.httpServer.Shutdown(ctx)
 }
 
 func isDiscordJSONResponse(req *http.Request) bool {

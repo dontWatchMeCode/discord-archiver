@@ -58,6 +58,11 @@ VALUES (?, ?, ?, ?, ?);
 DELETE FROM attachments
 WHERE message_id = ?;
 
+-- name: DeleteOtherAttachmentsForMessage :exec
+DELETE FROM attachments
+WHERE message_id = ?
+  AND id NOT IN (sqlc.slice('attachment_ids'));
+
 -- name: InsertAttachment :exec
 INSERT INTO attachments (id, message_id, url, canonical_url, proxy_url, filename, content_type, last_seen_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -130,6 +135,18 @@ INSERT INTO guild_icons (guild_id, icon_url, last_seen_at)
 VALUES (?, ?, ?)
 ON CONFLICT(guild_id) DO UPDATE SET
     icon_url = excluded.icon_url,
+    downloaded_at = CASE
+        WHEN guild_icons.icon_url != excluded.icon_url THEN NULL
+        ELSE guild_icons.downloaded_at
+    END,
+    sha256 = CASE
+        WHEN guild_icons.icon_url != excluded.icon_url THEN NULL
+        ELSE guild_icons.sha256
+    END,
+    download_attempted_at = CASE
+        WHEN guild_icons.icon_url != excluded.icon_url THEN NULL
+        ELSE guild_icons.download_attempted_at
+    END,
     last_seen_at = excluded.last_seen_at;
 
 -- name: ListPendingGuildIcons :many
@@ -149,6 +166,18 @@ INSERT INTO user_avatars (user_id, avatar_url, last_seen_at)
 VALUES (?, ?, ?)
 ON CONFLICT(user_id) DO UPDATE SET
     avatar_url = excluded.avatar_url,
+    downloaded_at = CASE
+        WHEN user_avatars.avatar_url != excluded.avatar_url THEN NULL
+        ELSE user_avatars.downloaded_at
+    END,
+    sha256 = CASE
+        WHEN user_avatars.avatar_url != excluded.avatar_url THEN NULL
+        ELSE user_avatars.sha256
+    END,
+    download_attempted_at = CASE
+        WHEN user_avatars.avatar_url != excluded.avatar_url THEN NULL
+        ELSE user_avatars.download_attempted_at
+    END,
     last_seen_at = excluded.last_seen_at;
 
 -- name: ListPendingUserAvatars :many

@@ -11,6 +11,8 @@ type Processor struct {
 	logger  *slog.Logger
 	service *Service
 	jobs    chan job
+	mu      sync.RWMutex
+	closed  bool
 	wg      sync.WaitGroup
 }
 
@@ -49,7 +51,14 @@ func NewProcessor(logger *slog.Logger, service *Service, workers int, queueSize 
 }
 
 func (p *Processor) Close() {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.closed = true
 	close(p.jobs)
+	p.mu.Unlock()
 	p.wg.Wait()
 }
 
@@ -62,11 +71,19 @@ func (p *Processor) EnqueueGatewayPayload(payload []byte, observedAt time.Time) 
 }
 
 func (p *Processor) enqueue(j job) {
+	p.mu.RLock()
+	if p.closed {
+		p.mu.RUnlock()
+		return
+	}
 	select {
 	case p.jobs <- j:
 	default:
+		p.mu.RUnlock()
 		p.logger.Warn("dropping ingest job due to full queue")
+		return
 	}
+	p.mu.RUnlock()
 }
 
 func (p *Processor) worker() {

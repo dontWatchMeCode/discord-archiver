@@ -390,15 +390,12 @@ func (s *Service) upsertMessageRecordTx(ctx context.Context, queries *db.Queries
 }
 
 func (s *Service) replaceMessageAttachmentsTx(ctx context.Context, queries *db.Queries, message discord.Message, observedAtText string) error {
-	// Replace the full attachment set so refreshed signed URLs are stored and
-	// attachments that disappeared from the latest payload are removed as well.
-	if err := queries.DeleteAttachmentsForMessage(ctx, message.ID); err != nil {
-		return fmt.Errorf("delete attachments: %w", err)
-	}
+	seenAttachmentIDs := make([]string, 0, len(message.Attachments))
 	for _, attachment := range message.Attachments {
 		if attachment.ID == "" || attachment.URL == "" {
 			continue
 		}
+		seenAttachmentIDs = append(seenAttachmentIDs, attachment.ID)
 		canonicalURL := attachment.CanonicalURL()
 		if canonicalURL == "" {
 			canonicalURL = attachment.URL
@@ -415,6 +412,18 @@ func (s *Service) replaceMessageAttachmentsTx(ctx context.Context, queries *db.Q
 		}); err != nil {
 			return fmt.Errorf("insert attachment: %w", err)
 		}
+	}
+	if len(seenAttachmentIDs) == 0 {
+		if err := queries.DeleteAttachmentsForMessage(ctx, message.ID); err != nil {
+			return fmt.Errorf("delete attachments: %w", err)
+		}
+		return nil
+	}
+	if err := queries.DeleteOtherAttachmentsForMessage(ctx, db.DeleteOtherAttachmentsForMessageParams{
+		MessageID:     message.ID,
+		AttachmentIds: seenAttachmentIDs,
+	}); err != nil {
+		return fmt.Errorf("delete stale attachments: %w", err)
 	}
 	return nil
 }

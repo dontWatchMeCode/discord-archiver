@@ -183,6 +183,140 @@ func TestIngestRESTMessagesRefreshesAttachmentURLWithoutCreatingNewRow(t *testin
 	}
 }
 
+func TestIngestRESTMessagesRefreshKeepsDownloadedAttachmentState(t *testing.T) {
+	t.Parallel()
+
+	store, err := archive.Open(context.Background(), filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatalf("open archive: %v", err)
+	}
+	defer store.Close()
+
+	service := NewService(store)
+	observedAt := time.Date(2026, 3, 16, 12, 0, 0, 0, time.UTC)
+	requestURL := "https://discord.com/api/v9/channels/123456789012345678/messages?limit=50"
+	body1 := []byte(`[
+		{
+			"id": "175928847299117063",
+			"channel_id": "123456789012345678",
+			"timestamp": "2024-01-02T03:04:05.000000+00:00",
+			"content": "hello world",
+			"author": {
+				"id": "111111111111111111",
+				"username": "archiver"
+			},
+			"attachments": [
+				{
+					"id": "222222222222222222",
+					"filename": "image.png",
+					"url": "https://cdn.discordapp.com/attachments/example/image.png?ex=old&is=one&hm=sig1",
+					"content_type": "image/png"
+				}
+			]
+		}
+	]`)
+	body2 := []byte(`[
+		{
+			"id": "175928847299117063",
+			"channel_id": "123456789012345678",
+			"timestamp": "2024-01-02T03:04:05.000000+00:00",
+			"content": "hello world",
+			"author": {
+				"id": "111111111111111111",
+				"username": "archiver"
+			},
+			"attachments": [
+				{
+					"id": "222222222222222222",
+					"filename": "image.png",
+					"url": "https://cdn.discordapp.com/attachments/example/image.png?ex=new&is=two&hm=sig2",
+					"content_type": "image/png"
+				}
+			]
+		}
+	]`)
+
+	if _, err := service.IngestRESTMessages(context.Background(), requestURL, body1, observedAt); err != nil {
+		t.Fatalf("ingest first attachment: %v", err)
+	}
+	if _, err := store.DB.ExecContext(context.Background(), "UPDATE attachments SET downloaded_at = ?, sha256 = ?, download_attempted_at = ? WHERE id = ?", observedAt.Format(time.RFC3339Nano), "abc123", observedAt.Format(time.RFC3339Nano), "222222222222222222"); err != nil {
+		t.Fatalf("mark attachment downloaded: %v", err)
+	}
+
+	if _, err := service.IngestRESTMessages(context.Background(), requestURL, body2, observedAt.Add(time.Minute)); err != nil {
+		t.Fatalf("ingest refreshed attachment: %v", err)
+	}
+
+	var downloadedAt, sha256, attemptedAt sql.NullString
+	if err := store.DB.QueryRowContext(context.Background(), "SELECT downloaded_at, sha256, download_attempted_at FROM attachments WHERE id = ?", "222222222222222222").Scan(&downloadedAt, &sha256, &attemptedAt); err != nil {
+		t.Fatalf("load attachment download state: %v", err)
+	}
+	if !downloadedAt.Valid || sha256.String != "abc123" || !attemptedAt.Valid {
+		t.Fatalf("expected refreshed attachment to keep download state, got downloaded_at=%v sha256=%v attempted_at=%v", downloadedAt, sha256, attemptedAt)
+	}
+	var pending int
+	if err := store.DB.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM attachments WHERE downloaded_at IS NULL").Scan(&pending); err != nil {
+		t.Fatalf("count pending attachments: %v", err)
+	}
+	if pending != 0 {
+		t.Fatalf("expected refreshed downloaded attachment to stay non-pending, got %d pending rows", pending)
+	}
+}
+
+func TestIngestRESTMessagesRemovesAttachmentsMissingFromLatestPayload(t *testing.T) {
+	t.Parallel()
+
+	store, err := archive.Open(context.Background(), filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatalf("open archive: %v", err)
+	}
+	defer store.Close()
+
+	service := NewService(store)
+	observedAt := time.Date(2026, 3, 16, 12, 0, 0, 0, time.UTC)
+	requestURL := "https://discord.com/api/v9/channels/123456789012345678/messages?limit=50"
+	body1 := []byte(`[
+		{
+			"id": "175928847299117063",
+			"channel_id": "123456789012345678",
+			"timestamp": "2024-01-02T03:04:05.000000+00:00",
+			"content": "hello world",
+			"author": {"id": "111111111111111111", "username": "archiver"},
+			"attachments": [
+				{"id": "222222222222222222", "filename": "one.png", "url": "https://cdn.discordapp.com/attachments/example/one.png"},
+				{"id": "333333333333333333", "filename": "two.png", "url": "https://cdn.discordapp.com/attachments/example/two.png"}
+			]
+		}
+	]`)
+	body2 := []byte(`[
+		{
+			"id": "175928847299117063",
+			"channel_id": "123456789012345678",
+			"timestamp": "2024-01-02T03:04:05.000000+00:00",
+			"content": "hello world",
+			"author": {"id": "111111111111111111", "username": "archiver"},
+			"attachments": [
+				{"id": "222222222222222222", "filename": "one.png", "url": "https://cdn.discordapp.com/attachments/example/one.png"}
+			]
+		}
+	]`)
+
+	if _, err := service.IngestRESTMessages(context.Background(), requestURL, body1, observedAt); err != nil {
+		t.Fatalf("ingest first attachment set: %v", err)
+	}
+	if _, err := service.IngestRESTMessages(context.Background(), requestURL, body2, observedAt.Add(time.Minute)); err != nil {
+		t.Fatalf("ingest second attachment set: %v", err)
+	}
+
+	var count int
+	if err := store.DB.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM attachments WHERE message_id = ?", "175928847299117063").Scan(&count); err != nil {
+		t.Fatalf("count attachments: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected one attachment after removal, got %d", count)
+	}
+}
+
 func TestParseChannelMessagesURLAcceptsOptionalPort(t *testing.T) {
 	t.Parallel()
 
@@ -435,5 +569,92 @@ func TestIngestRESTGuildListStoresGuildNameAndIcon(t *testing.T) {
 	}
 	if !iconURL.Valid || iconURL.String != "https://cdn.discordapp.com/icons/111111111111111111/iconone.png" {
 		t.Fatalf("unexpected guild icon url from users/@me/guilds: %v", iconURL)
+	}
+}
+
+func TestGuildIconURLChangeResetsDownloadState(t *testing.T) {
+	t.Parallel()
+
+	store, err := archive.Open(context.Background(), filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatalf("open archive: %v", err)
+	}
+	defer store.Close()
+
+	service := NewService(store)
+	observedAt := time.Date(2026, 3, 16, 12, 0, 0, 0, time.UTC)
+	body1 := []byte(`[{"id":"111111111111111111","name":"Guild One","icon":"iconone"}]`)
+	body2 := []byte(`[{"id":"111111111111111111","name":"Guild One","icon":"icontwo"}]`)
+
+	if _, _, err := service.IngestRESTResponse(context.Background(), "https://discord.com/api/v9/users/@me/guilds", body1, observedAt); err != nil {
+		t.Fatalf("ingest first guild list: %v", err)
+	}
+	if _, err := store.DB.ExecContext(context.Background(), "UPDATE guild_icons SET downloaded_at = ?, sha256 = ?, download_attempted_at = ? WHERE guild_id = ?", observedAt.Format(time.RFC3339Nano), "guildhash", observedAt.Format(time.RFC3339Nano), "111111111111111111"); err != nil {
+		t.Fatalf("mark guild icon downloaded: %v", err)
+	}
+
+	if _, _, err := service.IngestRESTResponse(context.Background(), "https://discord.com/api/v9/users/@me/guilds", body2, observedAt.Add(time.Minute)); err != nil {
+		t.Fatalf("ingest updated guild list: %v", err)
+	}
+
+	var downloadedAt, sha256, attemptedAt sql.NullString
+	if err := store.DB.QueryRowContext(context.Background(), "SELECT downloaded_at, sha256, download_attempted_at FROM guild_icons WHERE guild_id = ?", "111111111111111111").Scan(&downloadedAt, &sha256, &attemptedAt); err != nil {
+		t.Fatalf("load guild icon state: %v", err)
+	}
+	if downloadedAt.Valid || sha256.Valid || attemptedAt.Valid {
+		t.Fatalf("expected changed guild icon to reset download state, got downloaded_at=%v sha256=%v attempted_at=%v", downloadedAt, sha256, attemptedAt)
+	}
+}
+
+func TestUserAvatarURLChangeResetsDownloadState(t *testing.T) {
+	t.Parallel()
+
+	store, err := archive.Open(context.Background(), filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatalf("open archive: %v", err)
+	}
+	defer store.Close()
+
+	service := NewService(store)
+	observedAt := time.Date(2026, 3, 16, 12, 0, 0, 0, time.UTC)
+	requestURL := "https://discord.com/api/v9/channels/123456789012345678/messages?limit=50"
+	body1 := []byte(`[
+		{
+			"id": "175928847299117063",
+			"channel_id": "123456789012345678",
+			"timestamp": "2024-01-02T03:04:05.000000+00:00",
+			"content": "hello world",
+			"author": {"id": "111111111111111111", "username": "archiver", "avatar": "oldhash"},
+			"attachments": []
+		}
+	]`)
+	body2 := []byte(`[
+		{
+			"id": "175928847299117063",
+			"channel_id": "123456789012345678",
+			"timestamp": "2024-01-02T03:04:05.000000+00:00",
+			"content": "hello world",
+			"author": {"id": "111111111111111111", "username": "archiver", "avatar": "newhash"},
+			"attachments": []
+		}
+	]`)
+
+	if _, err := service.IngestRESTMessages(context.Background(), requestURL, body1, observedAt); err != nil {
+		t.Fatalf("ingest first avatar: %v", err)
+	}
+	if _, err := store.DB.ExecContext(context.Background(), "UPDATE user_avatars SET downloaded_at = ?, sha256 = ?, download_attempted_at = ? WHERE user_id = ?", observedAt.Format(time.RFC3339Nano), "avatarhash", observedAt.Format(time.RFC3339Nano), "111111111111111111"); err != nil {
+		t.Fatalf("mark user avatar downloaded: %v", err)
+	}
+
+	if _, err := service.IngestRESTMessages(context.Background(), requestURL, body2, observedAt.Add(time.Minute)); err != nil {
+		t.Fatalf("ingest updated avatar: %v", err)
+	}
+
+	var downloadedAt, sha256, attemptedAt sql.NullString
+	if err := store.DB.QueryRowContext(context.Background(), "SELECT downloaded_at, sha256, download_attempted_at FROM user_avatars WHERE user_id = ?", "111111111111111111").Scan(&downloadedAt, &sha256, &attemptedAt); err != nil {
+		t.Fatalf("load user avatar state: %v", err)
+	}
+	if downloadedAt.Valid || sha256.Valid || attemptedAt.Valid {
+		t.Fatalf("expected changed avatar to reset download state, got downloaded_at=%v sha256=%v attempted_at=%v", downloadedAt, sha256, attemptedAt)
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 type Querier interface {
 	DeleteAttachmentsForMessage(ctx context.Context, messageID string) error
+	DeleteOtherAttachmentsForMessage(ctx context.Context, arg DeleteOtherAttachmentsForMessageParams) error
 	GetAllSha256(ctx context.Context) ([]sql.NullString, error)
 	GetLatestMessageVersion(ctx context.Context, messageID string) (MessageVersion, error)
 	GetLatestMessagesByChannel(ctx context.Context, arg GetLatestMessagesByChannelParams) ([]GetLatestMessagesByChannelRow, error)
