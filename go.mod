@@ -1,4 +1,4 @@
-module github.com/Roachbones/discordless/discordless-go
+module github.com/dontWatchMeCode/discord-archiver
 
 go 1.26.1
 

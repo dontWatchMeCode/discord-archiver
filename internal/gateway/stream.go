@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Roachbones/discordless/discordless-go/internal/ingest"
+	"github.com/dontWatchMeCode/discord-archiver/internal/ingest"
 )
 
 var zlibSuffix = []byte{0x00, 0x00, 0xff, 0xff}

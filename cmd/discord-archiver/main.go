@@ -11,11 +11,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Roachbones/discordless/discordless-go/internal/archive"
-	"github.com/Roachbones/discordless/discordless-go/internal/certs"
-	"github.com/Roachbones/discordless/discordless-go/internal/ingest"
-	"github.com/Roachbones/discordless/discordless-go/internal/media"
-	"github.com/Roachbones/discordless/discordless-go/internal/proxy"
+	"github.com/dontWatchMeCode/discord-archiver/internal/archive"
+	"github.com/dontWatchMeCode/discord-archiver/internal/certs"
+	"github.com/dontWatchMeCode/discord-archiver/internal/ingest"
+	"github.com/dontWatchMeCode/discord-archiver/internal/media"
+	"github.com/dontWatchMeCode/discord-archiver/internal/proxy"
 )
 
 func main() {
@@ -43,7 +43,7 @@ func defaultDBPath() string {
 	if err != nil {
 		return "archive.db"
 	}
-	return filepath.Join(homeDir, ".local", "share", "discordless-go", "archive.db")
+	return filepath.Join(homeDir, ".local", "share", "discord-archiver", "archive.db")
 }
 
 func defaultMediaPath() string {
@@ -51,7 +51,7 @@ func defaultMediaPath() string {
 	if err != nil {
 		return "media"
 	}
-	return filepath.Join(homeDir, ".local", "share", "discordless-go", "media")
+	return filepath.Join(homeDir, ".local", "share", "discord-archiver", "media")
 }
 
 func runProxy(args []string) {

@@ -83,8 +83,8 @@ func generateCA() (tls.Certificate, []byte, []byte, error) {
 	template := &x509.Certificate{
 		SerialNumber: serialNumber,
 		Subject: pkix.Name{
-			CommonName:   "discordless-go Local CA",
-			Organization: []string{"discordless-go"},
+			CommonName:   "discord-archiver Local CA",
+			Organization: []string{"discord-archiver"},
 		},
 		NotBefore:             now.Add(-1 * time.Hour),
 		NotAfter:              now.AddDate(10, 0, 0),

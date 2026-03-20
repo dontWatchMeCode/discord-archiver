@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Roachbones/discordless/discordless-go/internal/archive"
-	"github.com/Roachbones/discordless/discordless-go/internal/db"
-	"github.com/Roachbones/discordless/discordless-go/internal/discord"
+	"github.com/dontWatchMeCode/discord-archiver/internal/archive"
+	"github.com/dontWatchMeCode/discord-archiver/internal/db"
+	"github.com/dontWatchMeCode/discord-archiver/internal/discord"
 )
 
 var channelMessagesPath = regexp.MustCompile(`^/api/v[0-9]+/channels/([0-9]+)/messages$`)

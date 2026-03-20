@@ -19,7 +19,7 @@ func Parse() (Config, error) {
 		return Config{}, fmt.Errorf("resolve home directory: %w", err)
 	}
 
-	defaultDB := filepath.Join(homeDir, ".local", "share", "discordless-go", "archive.db")
+	defaultDB := filepath.Join(homeDir, ".local", "share", "discord-archiver", "archive.db")
 
 	var cfg Config
 	flag.StringVar(&cfg.ListenAddr, "listen", ":8080", "proxy listen address")

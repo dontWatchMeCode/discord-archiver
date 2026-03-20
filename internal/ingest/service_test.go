@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Roachbones/discordless/discordless-go/internal/archive"
+	"github.com/dontWatchMeCode/discord-archiver/internal/archive"
 )
 
 func TestIngestRESTMessagesStoresMessageAndAvoidsDuplicateVersions(t *testing.T) {

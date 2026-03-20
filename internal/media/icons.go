@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Roachbones/discordless/discordless-go/internal/db"
+	"github.com/dontWatchMeCode/discord-archiver/internal/db"
 )
 
 func (f *Fetcher) FetchGuildIcons(ctx context.Context) (FetchStats, error) {

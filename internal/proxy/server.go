@@ -12,8 +12,8 @@ import (
 
 	"github.com/elazarl/goproxy"
 
-	"github.com/Roachbones/discordless/discordless-go/internal/gateway"
-	"github.com/Roachbones/discordless/discordless-go/internal/ingest"
+	"github.com/dontWatchMeCode/discord-archiver/internal/gateway"
+	"github.com/dontWatchMeCode/discord-archiver/internal/ingest"
 )
 
 type Server struct {

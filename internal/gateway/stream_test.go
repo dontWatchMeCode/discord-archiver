@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Roachbones/discordless/discordless-go/internal/archive"
-	"github.com/Roachbones/discordless/discordless-go/internal/ingest"
+	"github.com/dontWatchMeCode/discord-archiver/internal/archive"
+	"github.com/dontWatchMeCode/discord-archiver/internal/ingest"
 )
 
 func TestStreamIngestsReadyTextFrame(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/Roachbones/discordless/discordless-go/internal/db"
+	"github.com/dontWatchMeCode/discord-archiver/internal/db"
 )
 
 //go:embed schema.sql

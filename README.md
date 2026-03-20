@@ -1,6 +1,6 @@
-# discordless-go
+# discord-archiver
 
-Messages-only Go rewrite of `discordless`.
+Messages-only Go Discord archiver.
 
 Current scope:
 
@@ -25,7 +25,7 @@ Not implemented yet:
 ## Run
 
 ```bash
-go run ./cmd/discordless-proxy --listen :8080 --db ~/.local/share/discordless-go/archive.db
+go run ./cmd/discord-archiver serve --listen :8080 --db ~/.local/share/discord-archiver/archive.db
 ```
 
 Then point Discord at the proxy and browse channels. Message history responses will be stored in SQLite.
@@ -42,9 +42,9 @@ You must trust `ca.crt` in the relevant client trust stores before Discord will 
 On Linux, that often means both the system trust store and the NSS database used by Chromium/Electron apps:
 
 ```bash
-sudo cp ~/.local/share/discordless-go/ca.crt /usr/local/share/ca-certificates/discordless-go.crt
+sudo cp ~/.local/share/discord-archiver/ca.crt /usr/local/share/ca-certificates/discord-archiver.crt
 sudo update-ca-certificates
-certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n discordless-go -i ~/.local/share/discordless-go/ca.crt
+certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n discord-archiver -i ~/.local/share/discord-archiver/ca.crt
 ```
 
 `certutil` is usually provided by `libnss3-tools`.
