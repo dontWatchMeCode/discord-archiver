@@ -31,54 +31,31 @@ func Open(ctx context.Context, path string) (*Archive, error) {
 		return nil, fmt.Errorf("open sqlite database: %w", err)
 	}
 
-	if err := runOpenStep(database, func() error {
-		_, err := database.ExecContext(ctx, "PRAGMA foreign_keys = ON;")
-		if err != nil {
-			return fmt.Errorf("enable foreign keys: %w", err)
+	steps := []func() error{
+		func() error { return execPragma(ctx, database, "foreign_keys = ON", "enable foreign keys") },
+		func() error { return execPragma(ctx, database, "journal_mode = WAL", "enable wal mode") },
+		func() error { return applySchema(ctx, database) },
+		func() error { return migrateAttachmentsCanonicalURL(ctx, database) },
+		func() error { return migrateAttachmentsMedia(ctx, database) },
+		func() error { return migrateIconsAvatars(ctx, database) },
+	}
+	for _, step := range steps {
+		if err := runOpenStep(database, step); err != nil {
+			return nil, err
 		}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-
-	if err := runOpenStep(database, func() error {
-		_, err := database.ExecContext(ctx, "PRAGMA journal_mode = WAL;")
-		if err != nil {
-			return fmt.Errorf("enable wal mode: %w", err)
-		}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-
-	if err := runOpenStep(database, func() error {
-		return applySchema(ctx, database)
-	}); err != nil {
-		return nil, err
-	}
-
-	if err := runOpenStep(database, func() error {
-		return migrateAttachmentsCanonicalURL(ctx, database)
-	}); err != nil {
-		return nil, err
-	}
-
-	if err := runOpenStep(database, func() error {
-		return migrateAttachmentsMedia(ctx, database)
-	}); err != nil {
-		return nil, err
-	}
-
-	if err := runOpenStep(database, func() error {
-		return migrateIconsAvatars(ctx, database)
-	}); err != nil {
-		return nil, err
 	}
 
 	return &Archive{
 		DB:      database,
 		Queries: db.New(database),
 	}, nil
+}
+
+func execPragma(ctx context.Context, database *sql.DB, statement string, opName string) error {
+	if _, err := database.ExecContext(ctx, "PRAGMA "+statement+";"); err != nil {
+		return fmt.Errorf("%s: %w", opName, err)
+	}
+	return nil
 }
 
 func runOpenStep(database *sql.DB, step func() error) error {

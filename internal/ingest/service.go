@@ -127,13 +127,13 @@ func (s *Service) ingestRESTMessage(ctx context.Context, channelID string, messa
 }
 
 func (s *Service) IngestRESTGuild(ctx context.Context, guildID string, responseBody []byte, observedAt time.Time) (int, error) {
-	if _, ok := nonNullJSONBody(responseBody); !ok {
-		return 0, nil
-	}
-
 	var guild discord.Guild
-	if err := json.Unmarshal(responseBody, &guild); err != nil {
-		return 0, fmt.Errorf("decode guild object: %w", err)
+	ok, err := decodeNonNullJSON(responseBody, &guild, "decode guild object")
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, nil
 	}
 	if guild.ID == "" {
 		guild.ID = guildID
@@ -149,13 +149,13 @@ func (s *Service) IngestRESTGuild(ctx context.Context, guildID string, responseB
 }
 
 func (s *Service) IngestRESTGuildProfile(ctx context.Context, guildID string, responseBody []byte, observedAt time.Time) (int, error) {
-	if _, ok := nonNullJSONBody(responseBody); !ok {
-		return 0, nil
-	}
-
 	var guild discord.Guild
-	if err := json.Unmarshal(responseBody, &guild); err != nil {
-		return 0, fmt.Errorf("decode guild profile object: %w", err)
+	ok, err := decodeNonNullJSON(responseBody, &guild, "decode guild profile object")
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, nil
 	}
 
 	guild = discord.Guild{
@@ -172,13 +172,13 @@ func (s *Service) IngestRESTGuildProfile(ctx context.Context, guildID string, re
 }
 
 func (s *Service) IngestRESTGuildList(ctx context.Context, responseBody []byte, observedAt time.Time) (int, error) {
-	if _, ok := nonNullJSONBody(responseBody); !ok {
-		return 0, nil
-	}
-
 	var guilds []discord.Guild
-	if err := json.Unmarshal(responseBody, &guilds); err != nil {
-		return 0, fmt.Errorf("decode guild list: %w", err)
+	ok, err := decodeNonNullJSON(responseBody, &guilds, "decode guild list")
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, nil
 	}
 
 	count := 0
@@ -203,13 +203,13 @@ func applyEffectiveGuildFields(guild *discord.Guild, fallbackID string) {
 }
 
 func (s *Service) IngestGatewayPayload(ctx context.Context, payload []byte, observedAt time.Time) (int, error) {
-	if _, ok := nonNullJSONBody(payload); !ok {
-		return 0, nil
-	}
-
 	var envelope discord.GatewayPayload
-	if err := json.Unmarshal(payload, &envelope); err != nil {
-		return 0, fmt.Errorf("decode gateway payload: %w", err)
+	ok, err := decodeNonNullJSON(payload, &envelope, "decode gateway payload")
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, nil
 	}
 	if envelope.T != "READY" {
 		return 0, nil
@@ -221,7 +221,7 @@ func (s *Service) IngestGatewayPayload(ctx context.Context, payload []byte, obse
 	}
 
 	count := 0
-	err := s.withArchiveTx(ctx, observedAt, "gateway transaction", func(queries *db.Queries, observedAtText string) error {
+	err = s.withArchiveTx(ctx, observedAt, "gateway transaction", func(queries *db.Queries, observedAtText string) error {
 		for _, guild := range ready.Guilds {
 			guildModel := discord.Guild{
 				ID:         guild.ID,
@@ -258,13 +258,13 @@ func (s *Service) IngestGatewayPayload(ctx context.Context, payload []byte, obse
 }
 
 func (s *Service) IngestRESTGuildChannels(ctx context.Context, guildID string, responseBody []byte, observedAt time.Time) (int, error) {
-	if _, ok := nonNullJSONBody(responseBody); !ok {
-		return 0, nil
-	}
-
 	var channels []discord.Channel
-	if err := json.Unmarshal(responseBody, &channels); err != nil {
-		return 0, fmt.Errorf("decode guild channels: %w", err)
+	ok, err := decodeNonNullJSON(responseBody, &channels, "decode guild channels")
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, nil
 	}
 
 	count := 0
@@ -285,13 +285,13 @@ func (s *Service) IngestRESTGuildChannels(ctx context.Context, guildID string, r
 }
 
 func (s *Service) IngestRESTChannel(ctx context.Context, responseBody []byte, observedAt time.Time) (int, error) {
-	if _, ok := nonNullJSONBody(responseBody); !ok {
-		return 0, nil
-	}
-
 	var channel discord.Channel
-	if err := json.Unmarshal(responseBody, &channel); err != nil {
-		return 0, fmt.Errorf("decode channel object: %w", err)
+	ok, err := decodeNonNullJSON(responseBody, &channel, "decode channel object")
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, nil
 	}
 	if channel.ID == "" {
 		return 0, nil
@@ -545,6 +545,16 @@ func nonNullJSONBody(body []byte) (string, bool) {
 		return "", false
 	}
 	return trimmed, true
+}
+
+func decodeNonNullJSON(body []byte, target any, opName string) (bool, error) {
+	if _, ok := nonNullJSONBody(body); !ok {
+		return false, nil
+	}
+	if err := json.Unmarshal(body, target); err != nil {
+		return false, fmt.Errorf("%s: %w", opName, err)
+	}
+	return true, nil
 }
 
 func (s *Service) withArchiveTx(ctx context.Context, observedAt time.Time, opName string, run func(queries *db.Queries, observedAtText string) error) error {

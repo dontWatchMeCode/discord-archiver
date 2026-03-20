@@ -37,59 +37,11 @@ func NewServer(listen string, logger *slog.Logger, processor *ingest.Processor, 
 			return resp
 		}
 
-		if isDiscordGatewayHandshake(resp.Request) && isWebSocketUpgrade(resp) {
-			logger.Info("saw discord gateway handshake", "url", resp.Request.URL.String())
-			stream := gateway.NewStream(logger, processor, resp.Request.URL.String())
-			origBody := resp.Body
-			readWriter, ok := origBody.(io.ReadWriter)
-			if !ok {
-				logger.Warn("gateway body is not read-writable", "url", resp.Request.URL.String())
-				return resp
-			}
-			// After a successful websocket upgrade, goproxy keeps using resp.Body as the
-			// bidirectional tunnel. Wrapping that stream lets us inspect server frames
-			// without changing how the upgraded connection behaves.
-			resp.Body = &gateway.TapReadWriter{
-				Inner: readWriter,
-				CloseFunc: func() error {
-					return origBody.Close()
-				},
-				OnRead: func(p []byte) error {
-					if err := stream.WriteServerBytes(p, time.Now().UTC()); err != nil {
-						logger.Warn("gateway capture error", "error", err, "url", resp.Request.URL.String())
-					}
-					return nil
-				},
-			}
+		if handleGatewayHandshakeResponse(resp, logger, processor) {
 			return resp
 		}
 
-		if !isDiscordJSONResponse(resp.Request) {
-			return resp
-		}
-
-		logger.Info("saw discord rest response", "url", resp.Request.URL.String())
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			logger.Error("read response body", "error", err, "url", resp.Request.URL.String())
-			return resp
-		}
-
-		_ = resp.Body.Close()
-		resp.Body = io.NopCloser(bytes.NewReader(body))
-		resp.ContentLength = int64(len(body))
-
-		if !isJSONContentType(resp.Header.Get("Content-Type")) {
-			return resp
-		}
-
-		if isGuildMetadataURL(resp.Request.URL) {
-			logger.Info("guild metadata response body", "url", resp.Request.URL.String(), "body_preview", previewBody(body, 400))
-		}
-
-		processor.EnqueueREST(resp.Request.URL.String(), body, time.Now().UTC())
-
+		handleDiscordRESTResponse(resp, logger, processor)
 		return resp
 	})
 
@@ -98,6 +50,74 @@ func NewServer(listen string, logger *slog.Logger, processor *ingest.Processor, 
 		logger: logger,
 		listen: listen,
 	}
+}
+
+func handleGatewayHandshakeResponse(resp *http.Response, logger *slog.Logger, processor *ingest.Processor) bool {
+	if !isDiscordGatewayHandshake(resp.Request) || !isWebSocketUpgrade(resp) {
+		return false
+	}
+
+	logger.Info("saw discord gateway handshake", "url", resp.Request.URL.String())
+	stream := gateway.NewStream(logger, processor, resp.Request.URL.String())
+	origBody := resp.Body
+	readWriter, ok := origBody.(io.ReadWriter)
+	if !ok {
+		logger.Warn("gateway body is not read-writable", "url", resp.Request.URL.String())
+		return true
+	}
+
+	// After a successful websocket upgrade, goproxy keeps using resp.Body as the
+	// bidirectional tunnel. Wrapping that stream lets us inspect server frames
+	// without changing how the upgraded connection behaves.
+	resp.Body = &gateway.TapReadWriter{
+		Inner: readWriter,
+		CloseFunc: func() error {
+			return origBody.Close()
+		},
+		OnRead: func(p []byte) error {
+			if err := stream.WriteServerBytes(p, time.Now().UTC()); err != nil {
+				logger.Warn("gateway capture error", "error", err, "url", resp.Request.URL.String())
+			}
+			return nil
+		},
+	}
+	return true
+}
+
+func handleDiscordRESTResponse(resp *http.Response, logger *slog.Logger, processor *ingest.Processor) {
+	if !isDiscordJSONResponse(resp.Request) {
+		return
+	}
+
+	logger.Info("saw discord rest response", "url", resp.Request.URL.String())
+
+	body, err := readAndRestoreResponseBody(resp)
+	if err != nil {
+		logger.Error("read response body", "error", err, "url", resp.Request.URL.String())
+		return
+	}
+
+	if !isJSONContentType(resp.Header.Get("Content-Type")) {
+		return
+	}
+
+	if isGuildMetadataURL(resp.Request.URL) {
+		logger.Info("guild metadata response body", "url", resp.Request.URL.String(), "body_preview", previewBody(body, 400))
+	}
+
+	processor.EnqueueREST(resp.Request.URL.String(), body, time.Now().UTC())
+}
+
+func readAndRestoreResponseBody(resp *http.Response) ([]byte, error) {
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	resp.ContentLength = int64(len(body))
+	return body, nil
 }
 
 func (s *Server) ListenAndServe() error {
