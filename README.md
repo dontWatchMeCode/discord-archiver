@@ -54,3 +54,17 @@ certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n discord-archiver -i ~/.local/sha
 ```bash
 sqlc generate
 ```
+
+## Run NilAway
+
+NilAway is tracked as a module tool dependency, so you can run it through `go tool`:
+
+```bash
+make nilaway
+```
+
+Equivalent command:
+
+```bash
+go tool nilaway -pretty-print=false -include-pkgs=github.com/dontWatchMeCode/discord-archiver -exclude-test-files ./...
+```

@@ -209,12 +209,12 @@ func nextFrame(data []byte) ([]byte, byte, bool, int, bool, error) {
 		index += 8
 	}
 
-	var maskKey []byte
+	var maskKey [4]byte
 	if masked {
 		if len(data) < index+4 {
 			return nil, 0, false, 0, false, nil
 		}
-		maskKey = data[index : index+4]
+		copy(maskKey[:], data[index:index+4])
 		index += 4
 	}
 
@@ -225,7 +225,7 @@ func nextFrame(data []byte) ([]byte, byte, bool, int, bool, error) {
 	payload := bytes.Clone(data[index : index+payloadLen])
 	if masked {
 		for i := range payload {
-			payload[i] ^= maskKey[i%4]
+			payload[i] ^= maskKey[i%len(maskKey)]
 		}
 	}
 
