@@ -128,64 +128,65 @@ func migrateAttachmentsCanonicalURL(ctx context.Context, database *sql.DB) error
 }
 
 func migrateAttachmentsMedia(ctx context.Context, database *sql.DB) error {
-	if err := ensureColumn(ctx, database, "attachments", "downloaded_at", "TEXT"); err != nil {
-		return fmt.Errorf("ensure attachments.downloaded_at column: %w", err)
-	}
-
-	if err := ensureColumn(ctx, database, "attachments", "sha256", "TEXT"); err != nil {
-		return fmt.Errorf("ensure attachments.sha256 column: %w", err)
-	}
-
-	if err := ensureColumn(ctx, database, "attachments", "last_seen_at", "TEXT"); err != nil {
-		return fmt.Errorf("ensure attachments.last_seen_at column: %w", err)
-	}
-
-	if err := ensureColumn(ctx, database, "attachments", "download_attempted_at", "TEXT"); err != nil {
-		return fmt.Errorf("ensure attachments.download_attempted_at column: %w", err)
+	for _, columnName := range []string{"downloaded_at", "sha256", "last_seen_at", "download_attempted_at"} {
+		if err := ensureColumn(ctx, database, "attachments", columnName, "TEXT"); err != nil {
+			return fmt.Errorf("ensure attachments.%s column: %w", columnName, err)
+		}
 	}
 
 	return nil
 }
 
 func migrateIconsAvatars(ctx context.Context, database *sql.DB) error {
-	if _, err := database.ExecContext(ctx, `
-		CREATE TABLE IF NOT EXISTS guild_icons (
-			guild_id TEXT PRIMARY KEY REFERENCES guilds(id) ON DELETE CASCADE,
-			icon_url TEXT NOT NULL,
-			downloaded_at TEXT,
-			sha256 TEXT,
-			last_seen_at TEXT,
-			download_attempted_at TEXT
-		)
-	`); err != nil {
-		return fmt.Errorf("create guild_icons table: %w", err)
-	}
+	return execSchemaStatements(ctx, database, []schemaStatement{
+		{
+			name: "create guild_icons table",
+			sql: `
+				CREATE TABLE IF NOT EXISTS guild_icons (
+					guild_id TEXT PRIMARY KEY REFERENCES guilds(id) ON DELETE CASCADE,
+					icon_url TEXT NOT NULL,
+					downloaded_at TEXT,
+					sha256 TEXT,
+					last_seen_at TEXT,
+					download_attempted_at TEXT
+				)
+			`,
+		},
+		{
+			name: "create guild_icons index",
+			sql:  `CREATE INDEX IF NOT EXISTS idx_guild_icons_guild ON guild_icons(guild_id)`,
+		},
+		{
+			name: "create user_avatars table",
+			sql: `
+				CREATE TABLE IF NOT EXISTS user_avatars (
+					user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+					avatar_url TEXT NOT NULL,
+					downloaded_at TEXT,
+					sha256 TEXT,
+					last_seen_at TEXT,
+					download_attempted_at TEXT
+				)
+			`,
+		},
+		{
+			name: "create user_avatars index",
+			sql:  `CREATE INDEX IF NOT EXISTS idx_user_avatars_user ON user_avatars(user_id)`,
+		},
+	})
+}
 
-	if _, err := database.ExecContext(ctx, `
-		CREATE INDEX IF NOT EXISTS idx_guild_icons_guild ON guild_icons(guild_id)
-	`); err != nil {
-		return fmt.Errorf("create guild_icons index: %w", err)
-	}
+type schemaStatement struct {
+	name string
+	sql  string
+}
 
-	if _, err := database.ExecContext(ctx, `
-		CREATE TABLE IF NOT EXISTS user_avatars (
-			user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-			avatar_url TEXT NOT NULL,
-			downloaded_at TEXT,
-			sha256 TEXT,
-			last_seen_at TEXT,
-			download_attempted_at TEXT
-		)
-	`); err != nil {
-		return fmt.Errorf("create user_avatars table: %w", err)
+func execSchemaStatements(ctx context.Context, database *sql.DB, statements []schemaStatement) error {
+	for _, statement := range statements {
+		if _, err := database.ExecContext(ctx, statement.sql); err != nil {
+			return fmt.Errorf("%s: %w", statement.name, err)
+		}
 	}
-
-	if _, err := database.ExecContext(ctx, `
-		CREATE INDEX IF NOT EXISTS idx_user_avatars_user ON user_avatars(user_id)
-	`); err != nil {
-		return fmt.Errorf("create user_avatars index: %w", err)
-	}
-
 	return nil
 }
 

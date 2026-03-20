@@ -80,8 +80,7 @@ func NewServer(listen string, logger *slog.Logger, processor *ingest.Processor, 
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		resp.ContentLength = int64(len(body))
 
-		contentType := resp.Header.Get("Content-Type")
-		if !strings.Contains(contentType, "application/json") {
+		if !isJSONContentType(resp.Header.Get("Content-Type")) {
 			return resp
 		}
 
@@ -107,28 +106,28 @@ func (s *Server) ListenAndServe() error {
 }
 
 func isDiscordJSONResponse(req *http.Request) bool {
-	if req == nil || req.URL == nil {
+	if !isDiscordGET(req) {
 		return false
 	}
-	if !strings.EqualFold(req.Method, http.MethodGet) {
-		return false
-	}
-	if !discord.IsKnownHost(req.URL.Hostname()) {
-		return false
-	}
-	path := req.URL.Path
-	return strings.HasPrefix(path, "/api/v")
+	return strings.HasPrefix(req.URL.Path, "/api/v")
 }
 
 func isDiscordGatewayHandshake(req *http.Request) bool {
+	if !isDiscordGET(req) {
+		return false
+	}
+	host := strings.ToLower(req.URL.Hostname())
+	return strings.Contains(host, "gateway")
+}
+
+func isDiscordGET(req *http.Request) bool {
 	if req == nil || req.URL == nil {
 		return false
 	}
 	if !strings.EqualFold(req.Method, http.MethodGet) {
 		return false
 	}
-	host := strings.ToLower(req.URL.Hostname())
-	return strings.Contains(host, "gateway") && discord.IsKnownHost(host)
+	return discord.IsKnownHost(req.URL.Hostname())
 }
 
 func isWebSocketUpgrade(resp *http.Response) bool {
@@ -154,4 +153,8 @@ func previewBody(body []byte, max int) string {
 		return text[:max]
 	}
 	return text
+}
+
+func isJSONContentType(contentType string) bool {
+	return strings.Contains(contentType, "application/json")
 }

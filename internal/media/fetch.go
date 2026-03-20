@@ -66,12 +66,10 @@ func (f *Fetcher) FetchPending(ctx context.Context) (FetchStats, error) {
 	if err != nil {
 		return FetchStats{}, fmt.Errorf("list pending attachments: %w", err)
 	}
-	return fetchPendingItems(attachments, f.delay, func(att db.Attachment) error {
-		if err := f.downloadAttachment(ctx, att); err != nil {
-			f.logger.Warn("download failed", "id", att.ID, "error", err)
-			return err
-		}
-		return nil
+	return runPendingDownloads(attachments, f.delay, func(att db.Attachment) error {
+		return f.downloadAttachment(ctx, att)
+	}, func(att db.Attachment, err error) {
+		f.logger.Warn("download failed", "id", att.ID, "error", err)
 	}), nil
 }
 
@@ -244,13 +242,16 @@ func (f *Fetcher) blobPath(sha256Hash string) string {
 	return filepath.Join(f.mediaDir, "sha256", sha256Hash[:2], sha256Hash)
 }
 
-func fetchPendingItems[T any](items []T, delay time.Duration, process func(T) error) FetchStats {
+func runPendingDownloads[T any](items []T, delay time.Duration, process func(T) error, logFailure func(T, error)) FetchStats {
 	stats := FetchStats{Total: len(items)}
 	for _, item := range items {
 		if delay > 0 {
 			time.Sleep(delay)
 		}
 		if err := process(item); err != nil {
+			if logFailure != nil {
+				logFailure(item, err)
+			}
 			stats.Failed++
 			continue
 		}
@@ -259,14 +260,14 @@ func fetchPendingItems[T any](items []T, delay time.Duration, process func(T) er
 	return stats
 }
 
-func (f *Fetcher) markAttempted(ctx context.Context, key string, value string, mark func() error) {
+func (f *Fetcher) markAttempted(key string, value string, mark func() error) {
 	if err := mark(); err != nil {
 		f.logger.Warn("mark download attempted", key, value, "error", err)
 	}
 }
 
 func (f *Fetcher) downloadAsset(ctx context.Context, url string, retryMessage string, attemptKey string, attemptValue string, attrs []any, markAttempted func() error, markDownloaded func(downloadResult) error) error {
-	f.markAttempted(ctx, attemptKey, attemptValue, markAttempted)
+	f.markAttempted(attemptKey, attemptValue, markAttempted)
 	return f.retryDownload(ctx, retryMessage, attrs, func() error {
 		result, err := f.downloadBlob(ctx, url)
 		if err != nil {

@@ -84,14 +84,12 @@ func (s *Service) ingestRESTMessagesForChannel(ctx context.Context, channelID st
 		if err := json.Unmarshal(responseBody, &single); err != nil {
 			return 0, fmt.Errorf("decode message object: %w", err)
 		}
-		if single.ID == "" {
-			return 0, nil
-		}
-		if single.ChannelID == "" {
-			single.ChannelID = channelID
-		}
-		if err := s.ingestMessage(ctx, single, observedAt); err != nil {
+		stored, err := s.ingestRESTMessage(ctx, channelID, single, observedAt)
+		if err != nil {
 			return 0, err
+		}
+		if !stored {
+			return 0, nil
 		}
 		return 1, nil
 	}
@@ -103,19 +101,29 @@ func (s *Service) ingestRESTMessagesForChannel(ctx context.Context, channelID st
 
 	count := 0
 	for _, message := range messages {
-		if message.ID == "" {
-			continue
-		}
-		if message.ChannelID == "" {
-			message.ChannelID = channelID
-		}
-		if err := s.ingestMessage(ctx, message, observedAt); err != nil {
+		stored, err := s.ingestRESTMessage(ctx, channelID, message, observedAt)
+		if err != nil {
 			return count, err
 		}
-		count++
+		if stored {
+			count++
+		}
 	}
 
 	return count, nil
+}
+
+func (s *Service) ingestRESTMessage(ctx context.Context, channelID string, message discord.Message, observedAt time.Time) (bool, error) {
+	if message.ID == "" {
+		return false, nil
+	}
+	if message.ChannelID == "" {
+		message.ChannelID = channelID
+	}
+	if err := s.ingestMessage(ctx, message, observedAt); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Service) IngestRESTGuild(ctx context.Context, guildID string, responseBody []byte, observedAt time.Time) (int, error) {
@@ -130,12 +138,10 @@ func (s *Service) IngestRESTGuild(ctx context.Context, guildID string, responseB
 	if guild.ID == "" {
 		guild.ID = guildID
 	}
-	guild.ID = firstNonEmpty(guild.EffectiveID(), guildID)
+	applyEffectiveGuildFields(&guild, guildID)
 	if guild.ID == "" {
 		return 0, nil
 	}
-	guild.Name = guild.EffectiveName()
-	guild.Icon = guild.EffectiveIcon()
 	if err := s.upsertGuild(ctx, guild, observedAt); err != nil {
 		return 0, err
 	}
@@ -177,9 +183,7 @@ func (s *Service) IngestRESTGuildList(ctx context.Context, responseBody []byte, 
 
 	count := 0
 	for _, guild := range guilds {
-		guild.ID = guild.EffectiveID()
-		guild.Name = guild.EffectiveName()
-		guild.Icon = guild.EffectiveIcon()
+		applyEffectiveGuildFields(&guild, "")
 		if guild.ID == "" {
 			continue
 		}
@@ -190,6 +194,12 @@ func (s *Service) IngestRESTGuildList(ctx context.Context, responseBody []byte, 
 	}
 
 	return count, nil
+}
+
+func applyEffectiveGuildFields(guild *discord.Guild, fallbackID string) {
+	guild.ID = firstNonEmpty(guild.EffectiveID(), fallbackID)
+	guild.Name = guild.EffectiveName()
+	guild.Icon = guild.EffectiveIcon()
 }
 
 func (s *Service) IngestGatewayPayload(ctx context.Context, payload []byte, observedAt time.Time) (int, error) {
@@ -405,18 +415,19 @@ func (s *Service) upsertGuildTx(ctx context.Context, queries *db.Queries, guild 
 	if guild.ID == "" {
 		return nil
 	}
+	guildID := guild.EffectiveID()
+	iconURL := guild.IconURL()
 	if err := queries.UpsertGuild(ctx, db.UpsertGuildParams{
-		ID:        guild.EffectiveID(),
+		ID:        guildID,
 		Name:      nullString(guild.EffectiveName()),
-		IconUrl:   nullString(guild.IconURL()),
+		IconUrl:   nullString(iconURL),
 		UpdatedAt: observedAtText,
 	}); err != nil {
 		return fmt.Errorf("upsert guild: %w", err)
 	}
-	iconURL := guild.IconURL()
 	if iconURL != "" {
 		if err := queries.UpsertGuildIcon(ctx, db.UpsertGuildIconParams{
-			GuildID:    guild.EffectiveID(),
+			GuildID:    guildID,
 			IconUrl:    iconURL,
 			LastSeenAt: nullString(observedAtText),
 		}); err != nil {

@@ -12,12 +12,10 @@ func (f *Fetcher) FetchGuildIcons(ctx context.Context) (FetchStats, error) {
 	if err != nil {
 		return FetchStats{}, fmt.Errorf("list pending guild icons: %w", err)
 	}
-	return fetchPendingItems(icons, f.delay, func(icon db.GuildIcon) error {
-		if err := f.downloadGuildIcon(ctx, icon); err != nil {
-			f.logger.Warn("download guild icon failed", "guild_id", icon.GuildID, "error", err)
-			return err
-		}
-		return nil
+	return runPendingDownloads(icons, f.delay, func(icon db.GuildIcon) error {
+		return f.downloadGuildIcon(ctx, icon)
+	}, func(icon db.GuildIcon, err error) {
+		f.logger.Warn("download guild icon failed", "guild_id", icon.GuildID, "error", err)
 	}), nil
 }
 
@@ -26,12 +24,10 @@ func (f *Fetcher) FetchUserAvatars(ctx context.Context) (FetchStats, error) {
 	if err != nil {
 		return FetchStats{}, fmt.Errorf("list pending user avatars: %w", err)
 	}
-	return fetchPendingItems(avatars, f.delay, func(avatar db.UserAvatar) error {
-		if err := f.downloadUserAvatar(ctx, avatar); err != nil {
-			f.logger.Warn("download user avatar failed", "user_id", avatar.UserID, "error", err)
-			return err
-		}
-		return nil
+	return runPendingDownloads(avatars, f.delay, func(avatar db.UserAvatar) error {
+		return f.downloadUserAvatar(ctx, avatar)
+	}, func(avatar db.UserAvatar, err error) {
+		f.logger.Warn("download user avatar failed", "user_id", avatar.UserID, "error", err)
 	}), nil
 }
 

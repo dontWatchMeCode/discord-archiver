@@ -45,19 +45,19 @@ func main() {
 }
 
 func defaultDBPath() string {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return "archive.db"
-	}
-	return filepath.Join(homeDir, ".local", "share", "discord-archiver", "archive.db")
+	return defaultDataPath("archive.db")
 }
 
 func defaultMediaPath() string {
+	return defaultDataPath("media")
+}
+
+func defaultDataPath(name string) string {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
-		return "media"
+		return name
 	}
-	return filepath.Join(homeDir, ".local", "share", "discord-archiver", "media")
+	return filepath.Join(homeDir, ".local", "share", "discord-archiver", name)
 }
 
 func newLogger(debug bool) *slog.Logger {
