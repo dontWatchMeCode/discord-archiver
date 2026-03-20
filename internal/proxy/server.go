@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -29,7 +30,21 @@ type Server struct {
 func NewServer(listen string, logger *slog.Logger, processor *ingest.Processor, verbose bool, ca tls.Certificate) *Server {
 	proxyServer := goproxy.NewProxyHttpServer()
 	proxyServer.Verbose = verbose
+	proxyServer.OnRequest().DoFunc(func(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Request, *http.Response) {
+		if req == nil || req.URL == nil {
+			return req, nil
+		}
+		if discord.IsKnownHost(req.URL.Hostname()) {
+			return req, nil
+		}
+		logger.Warn("rejecting non-discord proxy request", "host", req.URL.Hostname(), "method", req.Method)
+		return req, goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusForbidden, "proxy only allows Discord hosts")
+	})
 	proxyServer.OnRequest().HandleConnectFunc(func(host string, ctx *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
+		if !discord.IsKnownHost(connectHostname(host)) {
+			logger.Warn("rejecting non-discord CONNECT", "host", host)
+			return goproxy.RejectConnect, host
+		}
 		return &goproxy.ConnectAction{
 			Action:    goproxy.ConnectMitm,
 			TLSConfig: goproxy.TLSConfigFromCA(&ca),
@@ -145,6 +160,26 @@ func isDiscordJSONResponse(req *http.Request) bool {
 		return false
 	}
 	return strings.HasPrefix(req.URL.Path, "/api/v")
+}
+
+func connectHostname(hostport string) string {
+	if hostport == "" {
+		return ""
+	}
+	parsedHost := hostport
+	if strings.Contains(hostport, "://") {
+		if parsed, err := url.Parse(hostport); err == nil {
+			parsedHost = parsed.Host
+		}
+	}
+	hostname, _, err := net.SplitHostPort(parsedHost)
+	if err == nil {
+		return hostname
+	}
+	if addrErr, ok := err.(*net.AddrError); ok && strings.Contains(addrErr.Err, "missing port in address") {
+		return parsedHost
+	}
+	return parsedHost
 }
 
 func isDiscordGatewayHandshake(req *http.Request) bool {

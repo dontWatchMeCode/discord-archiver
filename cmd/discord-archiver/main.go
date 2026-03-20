@@ -143,7 +143,7 @@ func newMediaFetcher(logger *slog.Logger, store *archive.Archive, opts mediaOpti
 func runProxy(args []string) {
 	fs := flag.NewFlagSet("proxy", flag.ExitOnError)
 	dbPath := fs.String("db", defaultDBPath(), "sqlite database path")
-	listen := fs.String("listen", ":8080", "proxy listen address")
+	listen := fs.String("listen", "127.0.0.1:8080", "proxy listen address")
 	verbose := fs.Bool("verbose", false, "enable verbose proxy logging")
 	debug := fs.Bool("debug", false, "enable debug logging for gateway frames")
 	fs.Parse(args)
@@ -268,7 +268,7 @@ func runServe(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	dbPath := fs.String("db", defaultDBPath(), "sqlite database path")
 	mediaOpts := addMediaFlags(fs)
-	listen := fs.String("listen", ":8080", "proxy listen address")
+	listen := fs.String("listen", "127.0.0.1:8080", "proxy listen address")
 	verbose := fs.Bool("verbose", false, "enable verbose proxy logging")
 	debug := fs.Bool("debug", false, "enable debug logging for gateway frames")
 	fs.Parse(args)
