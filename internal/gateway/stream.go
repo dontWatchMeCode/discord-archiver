@@ -119,6 +119,9 @@ func (s *Stream) decodePayloads(message []byte) ([][]byte, error) {
 }
 
 func (s *Stream) decodeZlibStream(message []byte) ([][]byte, error) {
+	// Discord's zlib-stream transport keeps one logical compression stream open across
+	// many websocket messages. We buffer compressed chunks until we see the flush
+	// marker, then re-read the whole stream and emit only the newly decompressed tail.
 	s.compressedStream = append(s.compressedStream, message...)
 	s.logger.Debug("gateway zlib chunk", "chunk_len", len(message), "buffer_len", len(s.compressedStream), "url", s.url)
 	if !bytes.Contains(message, zlibSuffix) && !bytes.HasSuffix(s.compressedStream, zlibSuffix) {

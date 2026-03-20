@@ -18,6 +18,12 @@ import (
 	"github.com/dontWatchMeCode/discord-archiver/internal/proxy"
 )
 
+type proxyRuntime struct {
+	ca        *certs.CA
+	store     *archive.Archive
+	processor *ingest.Processor
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintf(os.Stderr, "Usage: %s <command> [options]\n\nCommands:\n  proxy  Run MITM proxy\n  media  Download attachments\n  serve  Run proxy + media watcher\n", os.Args[0])
@@ -54,21 +60,25 @@ func defaultMediaPath() string {
 	return filepath.Join(homeDir, ".local", "share", "discord-archiver", "media")
 }
 
-func runProxy(args []string) {
-	fs := flag.NewFlagSet("proxy", flag.ExitOnError)
-	dbPath := fs.String("db", defaultDBPath(), "sqlite database path")
-	listen := fs.String("listen", ":8080", "proxy listen address")
-	verbose := fs.Bool("verbose", false, "enable verbose proxy logging")
-	debug := fs.Bool("debug", false, "enable debug logging for gateway frames")
-	fs.Parse(args)
-
+func newLogger(debug bool) *slog.Logger {
 	logLevel := slog.LevelInfo
-	if *debug {
+	if debug {
 		logLevel = slog.LevelDebug
 	}
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel}))
+	return slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel}))
+}
 
-	ca, err := certs.LoadOrCreateForDB(*dbPath)
+func openArchiveOrExit(logger *slog.Logger, dbPath string) *archive.Archive {
+	store, err := archive.Open(context.Background(), dbPath)
+	if err != nil {
+		logger.Error("open archive", "error", err)
+		os.Exit(1)
+	}
+	return store
+}
+
+func loadCAOrExit(logger *slog.Logger, dbPath string) *certs.CA {
+	ca, err := certs.LoadOrCreateForDB(dbPath)
 	if err != nil {
 		logger.Error("load mitm CA", "error", err)
 		os.Exit(1)
@@ -78,18 +88,44 @@ func runProxy(args []string) {
 	} else {
 		logger.Info("loaded local MITM CA", "cert", ca.CertPath, "key", ca.KeyPath)
 	}
+	return ca
+}
 
-	store, err := archive.Open(context.Background(), *dbPath)
-	if err != nil {
-		logger.Error("open archive", "error", err)
-		os.Exit(1)
+func initProxyRuntime(logger *slog.Logger, dbPath string) *proxyRuntime {
+	ca := loadCAOrExit(logger, dbPath)
+	store := openArchiveOrExit(logger, dbPath)
+	return &proxyRuntime{
+		ca:        ca,
+		store:     store,
+		processor: ingest.NewProcessor(logger, ingest.NewService(store), 2, 2048),
 	}
-	defer store.Close()
+}
 
-	processor := ingest.NewProcessor(logger, ingest.NewService(store), 2, 2048)
-	defer processor.Close()
+func (r *proxyRuntime) Close() {
+	if r == nil {
+		return
+	}
+	if r.processor != nil {
+		r.processor.Close()
+	}
+	if r.store != nil {
+		_ = r.store.Close()
+	}
+}
 
-	server := proxy.NewServer(*listen, logger, processor, *verbose, ca.Certificate)
+func runProxy(args []string) {
+	fs := flag.NewFlagSet("proxy", flag.ExitOnError)
+	dbPath := fs.String("db", defaultDBPath(), "sqlite database path")
+	listen := fs.String("listen", ":8080", "proxy listen address")
+	verbose := fs.Bool("verbose", false, "enable verbose proxy logging")
+	debug := fs.Bool("debug", false, "enable debug logging for gateway frames")
+	fs.Parse(args)
+
+	logger := newLogger(*debug)
+	runtime := initProxyRuntime(logger, *dbPath)
+	defer runtime.Close()
+
+	server := proxy.NewServer(*listen, logger, runtime.processor, *verbose, runtime.ca.Certificate)
 	if err := server.ListenAndServe(); err != nil {
 		logger.Error("proxy stopped", "error", err)
 		os.Exit(1)
@@ -113,13 +149,8 @@ func runMedia(args []string) {
 	gc := fs.Bool("gc", false, "delete orphaned files (files on disk not in database)")
 	fs.Parse(args)
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-
-	store, err := archive.Open(context.Background(), *dbPath)
-	if err != nil {
-		logger.Error("open archive", "error", err)
-		os.Exit(1)
-	}
+	logger := newLogger(false)
+	store := openArchiveOrExit(logger, *dbPath)
 	defer store.Close()
 
 	fetcher := media.NewFetcher(logger, store.DB, *mediaDir, *delayMs, *retries, *userAgent)
@@ -156,6 +187,7 @@ func runMedia(args []string) {
 	}
 
 	var stats media.FetchStats
+	var err error
 	if *recheck {
 		stats, err = fetcher.Recheck(ctx, *forceAll)
 		if err != nil {
@@ -225,36 +257,13 @@ func runServe(args []string) {
 	skipAvatars := fs.Bool("skip-avatars", false, "skip user avatar downloads")
 	fs.Parse(args)
 
-	logLevel := slog.LevelInfo
-	if *debug {
-		logLevel = slog.LevelDebug
-	}
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel}))
+	logger := newLogger(*debug)
+	runtime := initProxyRuntime(logger, *dbPath)
+	defer runtime.Close()
 
-	ca, err := certs.LoadOrCreateForDB(*dbPath)
-	if err != nil {
-		logger.Error("load mitm CA", "error", err)
-		os.Exit(1)
-	}
-	if ca.Created {
-		logger.Info("generated local MITM CA", "cert", ca.CertPath, "key", ca.KeyPath)
-	} else {
-		logger.Info("loaded local MITM CA", "cert", ca.CertPath, "key", ca.KeyPath)
-	}
+	proxyServer := proxy.NewServer(*listen, logger, runtime.processor, *verbose, runtime.ca.Certificate)
 
-	store, err := archive.Open(context.Background(), *dbPath)
-	if err != nil {
-		logger.Error("open archive", "error", err)
-		os.Exit(1)
-	}
-	defer store.Close()
-
-	processor := ingest.NewProcessor(logger, ingest.NewService(store), 2, 2048)
-	defer processor.Close()
-
-	proxyServer := proxy.NewServer(*listen, logger, processor, *verbose, ca.Certificate)
-
-	fetcher := media.NewFetcher(logger, store.DB, *mediaDir, *delayMs, *retries, *userAgent)
+	fetcher := media.NewFetcher(logger, runtime.store.DB, *mediaDir, *delayMs, *retries, *userAgent)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
