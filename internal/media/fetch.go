@@ -74,69 +74,103 @@ func (f *Fetcher) FetchPending(ctx context.Context) (FetchStats, error) {
 }
 
 func (f *Fetcher) Recheck(ctx context.Context, forceRedownload bool) (FetchStats, error) {
-	var attachments []db.Attachment
-	var err error
+	attachments, err := f.loadAttachmentsForRecheck(ctx, forceRedownload)
+	if err != nil {
+		return FetchStats{}, err
+	}
 
+	stats := FetchStats{Total: len(attachments)}
+	for _, att := range attachments {
+		switch result := f.recheckAttachment(ctx, att); result {
+		case recheckSkipped:
+			stats.Skipped++
+		case recheckPassed:
+			stats.Downloaded++
+		default:
+			stats.Failed++
+		}
+	}
+
+	return stats, nil
+}
+
+func (f *Fetcher) loadAttachmentsForRecheck(ctx context.Context, forceRedownload bool) ([]db.Attachment, error) {
+	var (
+		attachments []db.Attachment
+		err         error
+	)
 	if forceRedownload {
 		attachments, err = f.queries.ListAllAttachments(ctx)
 	} else {
 		attachments, err = f.queries.ListDownloadedAttachments(ctx)
 	}
 	if err != nil {
-		return FetchStats{}, fmt.Errorf("list attachments: %w", err)
+		return nil, fmt.Errorf("list attachments: %w", err)
+	}
+	return attachments, nil
+}
+
+type recheckResult uint8
+
+const (
+	recheckPassed recheckResult = iota
+	recheckSkipped
+	recheckFailed
+)
+
+func (f *Fetcher) recheckAttachment(ctx context.Context, att db.Attachment) recheckResult {
+	if !att.Sha256.Valid || att.Sha256.String == "" {
+		return recheckSkipped
 	}
 
-	stats := FetchStats{Total: len(attachments)}
-	for _, att := range attachments {
-		if !att.Sha256.Valid || att.Sha256.String == "" {
-			stats.Skipped++
-			continue
-		}
+	expectedHash := att.Sha256.String
+	blobPath, ok := f.blobPathIfExists(att.ID, expectedHash)
+	if !ok {
+		f.clearMissingDownload(ctx, att.ID, expectedHash)
+		return recheckFailed
+	}
 
-		expectedHash := att.Sha256.String
-		blobPath := f.blobPath(expectedHash)
+	actualHash, err := hashFile(blobPath)
+	if err != nil {
+		f.logger.Warn("hash blob", "id", att.ID, "error", err)
+		return recheckFailed
+	}
+	if actualHash == expectedHash {
+		return recheckPassed
+	}
 
-		_, err = os.Stat(blobPath)
+	f.logger.Warn("hash mismatch", "id", att.ID, "expected", expectedHash, "actual", actualHash)
+	f.clearMissingDownload(ctx, att.ID, expectedHash)
+	return recheckFailed
+}
+
+func (f *Fetcher) blobPathIfExists(attachmentID string, expectedHash string) (string, bool) {
+	blobPath := f.blobPath(expectedHash)
+	if _, err := os.Stat(blobPath); err != nil {
 		if os.IsNotExist(err) {
-			f.logger.Warn("missing blob", "id", att.ID, "sha256", expectedHash)
-			if err := f.markMissing(ctx, att.ID); err != nil {
-				f.logger.Warn("mark missing", "id", att.ID, "error", err)
-			}
-			stats.Failed++
-			continue
+			f.logger.Warn("missing blob", "id", attachmentID, "sha256", expectedHash)
+		} else {
+			f.logger.Warn("stat blob", "id", attachmentID, "error", err)
 		}
-		if err != nil {
-			f.logger.Warn("stat blob", "id", att.ID, "error", err)
-			stats.Failed++
-			continue
-		}
-
-		file, err := os.Open(blobPath)
-		if err != nil {
-			f.logger.Warn("open blob", "id", att.ID, "error", err)
-			stats.Failed++
-			continue
-		}
-
-		actualHash, err := fileSHA256(file)
-		if err != nil {
-			f.logger.Warn("hash blob", "id", att.ID, "error", err)
-			stats.Failed++
-			continue
-		}
-		if actualHash != expectedHash {
-			f.logger.Warn("hash mismatch", "id", att.ID, "expected", expectedHash, "actual", actualHash)
-			if err := f.markMissing(ctx, att.ID); err != nil {
-				f.logger.Warn("mark mismatch", "id", att.ID, "error", err)
-			}
-			stats.Failed++
-			continue
-		}
-
-		stats.Downloaded++
+		return "", false
 	}
+	return blobPath, true
+}
 
-	return stats, nil
+func hashFile(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	return fileSHA256(file)
+}
+
+func (f *Fetcher) clearMissingDownload(ctx context.Context, attachmentID string, expectedHash string) {
+	// Clearing the stored download markers makes the attachment show up in the
+	// next pending-download pass after the file disappears or no longer matches.
+	if err := f.markMissing(ctx, attachmentID); err != nil {
+		f.logger.Warn("mark missing", "id", attachmentID, "sha256", expectedHash, "error", err)
+	}
 }
 
 func fileSHA256(file *os.File) (string, error) {

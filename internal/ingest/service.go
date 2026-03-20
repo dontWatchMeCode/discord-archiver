@@ -223,30 +223,12 @@ func (s *Service) IngestGatewayPayload(ctx context.Context, payload []byte, obse
 	count := 0
 	err = s.withArchiveTx(ctx, observedAt, "gateway transaction", func(queries *db.Queries, observedAtText string) error {
 		for _, guild := range ready.Guilds {
-			guildModel := discord.Guild{
-				ID:         guild.ID,
-				Properties: &guild.Properties,
-			}
-			if err := s.upsertGuildTx(ctx, queries, guildModel, observedAtText); err != nil {
+			if err := s.upsertReadyGuildTx(ctx, queries, guild, observedAtText); err != nil {
 				return err
 			}
 			count++
-
-			for _, channel := range guild.Channels {
-				channel.GuildID = guild.ID
-				if err := s.upsertChannelTx(ctx, queries, channel, observedAtText); err != nil {
-					return err
-				}
-			}
-
-			for _, thread := range guild.Threads {
-				if err := s.upsertChannelTx(ctx, queries, discord.Channel{
-					ID:      thread.ID,
-					GuildID: guild.ID,
-					Name:    thread.Name,
-				}, observedAtText); err != nil {
-					return err
-				}
+			if err := s.upsertReadyChannelsTx(ctx, queries, guild, observedAtText); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -255,6 +237,34 @@ func (s *Service) IngestGatewayPayload(ctx context.Context, payload []byte, obse
 		return count, err
 	}
 	return count, nil
+}
+
+func (s *Service) upsertReadyGuildTx(ctx context.Context, queries *db.Queries, guild discord.ReadyGuild, observedAtText string) error {
+	return s.upsertGuildTx(ctx, queries, discord.Guild{
+		ID:         guild.ID,
+		Properties: &guild.Properties,
+	}, observedAtText)
+}
+
+func (s *Service) upsertReadyChannelsTx(ctx context.Context, queries *db.Queries, guild discord.ReadyGuild, observedAtText string) error {
+	for _, channel := range guild.Channels {
+		channel.GuildID = guild.ID
+		if err := s.upsertChannelTx(ctx, queries, channel, observedAtText); err != nil {
+			return err
+		}
+	}
+
+	for _, thread := range guild.Threads {
+		if err := s.upsertChannelTx(ctx, queries, discord.Channel{
+			ID:      thread.ID,
+			GuildID: guild.ID,
+			Name:    thread.Name,
+		}, observedAtText); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (s *Service) IngestRESTGuildChannels(ctx context.Context, guildID string, responseBody []byte, observedAt time.Time) (int, error) {
