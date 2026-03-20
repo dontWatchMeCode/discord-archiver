@@ -80,25 +80,24 @@ func (s *Stream) handleMessage(message []byte, observedAt time.Time) error {
 		return nil
 	}
 
-	eventName, _, eventErr := DecodeGatewayJSON(message)
-	if eventErr == nil && eventName != "" {
-		s.logger.Debug("decoded gateway event", "event", eventName, "url", s.url)
-	}
-
 	payloads, err := s.decodePayloads(message)
 	if err != nil {
 		return fmt.Errorf("decode gateway payload: %w", err)
 	}
 
 	for _, payload := range payloads {
-		eventName, _, eventErr := DecodeGatewayJSON(payload)
-		if eventErr == nil && eventName != "" {
-			s.logger.Debug("decoded gateway event", "event", eventName, "url", s.url)
-		}
+		s.logDecodedGatewayEvent(payload)
 		s.processor.EnqueueGatewayPayload(payload, observedAt)
 	}
 
 	return nil
+}
+
+func (s *Stream) logDecodedGatewayEvent(payload []byte) {
+	eventName, _, err := DecodeGatewayJSON(payload)
+	if err == nil && eventName != "" {
+		s.logger.Debug("decoded gateway event", "event", eventName, "url", s.url)
+	}
 }
 
 func (s *Stream) decodePayloads(message []byte) ([][]byte, error) {

@@ -24,6 +24,16 @@ type proxyRuntime struct {
 	processor *ingest.Processor
 }
 
+type mediaOptions struct {
+	mediaDir    *string
+	delayMs     *int
+	retries     *int
+	intervalSec *int
+	userAgent   *string
+	skipIcons   *bool
+	skipAvatars *bool
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintf(os.Stderr, "Usage: %s <command> [options]\n\nCommands:\n  proxy  Run MITM proxy\n  media  Download attachments\n  serve  Run proxy + media watcher\n", os.Args[0])
@@ -113,6 +123,22 @@ func (r *proxyRuntime) Close() {
 	}
 }
 
+func addMediaFlags(fs *flag.FlagSet) mediaOptions {
+	return mediaOptions{
+		mediaDir:    fs.String("media", defaultMediaPath(), "media directory path"),
+		delayMs:     fs.Int("delay", 100, "delay between downloads in milliseconds (0 for no delay)"),
+		retries:     fs.Int("retries", 1, "number of retry attempts per download (0 for no retries)"),
+		intervalSec: fs.Int("interval", 10, "watch interval in seconds"),
+		userAgent:   fs.String("user-agent", "", "custom user agent (empty for random browser UA)"),
+		skipIcons:   fs.Bool("skip-icons", false, "skip guild icon downloads"),
+		skipAvatars: fs.Bool("skip-avatars", false, "skip user avatar downloads"),
+	}
+}
+
+func newMediaFetcher(logger *slog.Logger, store *archive.Archive, opts mediaOptions) *media.Fetcher {
+	return media.NewFetcher(logger, store.DB, *opts.mediaDir, *opts.delayMs, *opts.retries, *opts.userAgent)
+}
+
 func runProxy(args []string) {
 	fs := flag.NewFlagSet("proxy", flag.ExitOnError)
 	dbPath := fs.String("db", defaultDBPath(), "sqlite database path")
@@ -135,16 +161,10 @@ func runProxy(args []string) {
 func runMedia(args []string) {
 	fs := flag.NewFlagSet("media", flag.ExitOnError)
 	dbPath := fs.String("db", defaultDBPath(), "sqlite database path")
-	mediaDir := fs.String("media", defaultMediaPath(), "media directory path")
+	mediaOpts := addMediaFlags(fs)
 	recheck := fs.Bool("recheck", false, "recheck downloaded files (verify sha256)")
 	forceAll := fs.Bool("all", false, "with -recheck: also recheck attachments missing sha256")
-	delayMs := fs.Int("delay", 100, "delay between downloads in milliseconds (0 for no delay)")
-	retries := fs.Int("retries", 1, "number of retry attempts per download (0 for no retries)")
 	watch := fs.Bool("watch", false, "continuously watch for new attachments")
-	intervalSec := fs.Int("interval", 10, "watch interval in seconds")
-	userAgent := fs.String("user-agent", "", "custom user agent (empty for random browser UA)")
-	skipIcons := fs.Bool("skip-icons", false, "skip guild icon downloads")
-	skipAvatars := fs.Bool("skip-avatars", false, "skip user avatar downloads")
 	orphan := fs.Bool("orphan", false, "list files on disk not in database")
 	gc := fs.Bool("gc", false, "delete orphaned files (files on disk not in database)")
 	fs.Parse(args)
@@ -153,7 +173,7 @@ func runMedia(args []string) {
 	store := openArchiveOrExit(logger, *dbPath)
 	defer store.Close()
 
-	fetcher := media.NewFetcher(logger, store.DB, *mediaDir, *delayMs, *retries, *userAgent)
+	fetcher := newMediaFetcher(logger, store, mediaOpts)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
@@ -182,7 +202,7 @@ func runMedia(args []string) {
 	}
 
 	if *watch {
-		runWatch(ctx, logger, fetcher, time.Duration(*intervalSec)*time.Second, !*skipIcons, !*skipAvatars)
+		runWatch(ctx, logger, fetcher, time.Duration(*mediaOpts.intervalSec)*time.Second, !*mediaOpts.skipIcons, !*mediaOpts.skipAvatars)
 		return
 	}
 
@@ -195,7 +215,7 @@ func runMedia(args []string) {
 			os.Exit(1)
 		}
 	} else {
-		stats, err = fetchAll(ctx, logger, fetcher, !*skipIcons, !*skipAvatars)
+		stats, err = fetchAll(ctx, logger, fetcher, !*mediaOpts.skipIcons, !*mediaOpts.skipAvatars)
 		if err != nil {
 			logger.Error("fetch failed", "error", err)
 			os.Exit(1)
@@ -246,16 +266,10 @@ func addFetchStats(total *media.FetchStats, stats media.FetchStats) {
 func runServe(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	dbPath := fs.String("db", defaultDBPath(), "sqlite database path")
-	mediaDir := fs.String("media", defaultMediaPath(), "media directory path")
+	mediaOpts := addMediaFlags(fs)
 	listen := fs.String("listen", ":8080", "proxy listen address")
 	verbose := fs.Bool("verbose", false, "enable verbose proxy logging")
 	debug := fs.Bool("debug", false, "enable debug logging for gateway frames")
-	delayMs := fs.Int("delay", 100, "delay between downloads in milliseconds (0 for no delay)")
-	retries := fs.Int("retries", 1, "number of retry attempts per download (0 for no retries)")
-	intervalSec := fs.Int("interval", 10, "watch interval in seconds")
-	userAgent := fs.String("user-agent", "", "custom user agent (empty for random browser UA)")
-	skipIcons := fs.Bool("skip-icons", false, "skip guild icon downloads")
-	skipAvatars := fs.Bool("skip-avatars", false, "skip user avatar downloads")
 	fs.Parse(args)
 
 	logger := newLogger(*debug)
@@ -264,7 +278,7 @@ func runServe(args []string) {
 
 	proxyServer := proxy.NewServer(*listen, logger, runtime.processor, *verbose, runtime.ca.Certificate)
 
-	fetcher := media.NewFetcher(logger, runtime.store.DB, *mediaDir, *delayMs, *retries, *userAgent)
+	fetcher := newMediaFetcher(logger, runtime.store, mediaOpts)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
@@ -276,8 +290,8 @@ func runServe(args []string) {
 		}
 	}()
 
-	logger.Info("starting media watcher", "interval", fmt.Sprintf("%ds", *intervalSec))
-	runWatch(ctx, logger, fetcher, time.Duration(*intervalSec)*time.Second, !*skipIcons, !*skipAvatars)
+	logger.Info("starting media watcher", "interval", fmt.Sprintf("%ds", *mediaOpts.intervalSec))
+	runWatch(ctx, logger, fetcher, time.Duration(*mediaOpts.intervalSec)*time.Second, !*mediaOpts.skipIcons, !*mediaOpts.skipAvatars)
 }
 
 func runWatch(ctx context.Context, logger *slog.Logger, fetcher *media.Fetcher, interval time.Duration, includeIcons bool, includeAvatars bool) {

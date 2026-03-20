@@ -390,6 +390,8 @@ func (s *Service) upsertMessageRecordTx(ctx context.Context, queries *db.Queries
 }
 
 func (s *Service) replaceMessageAttachmentsTx(ctx context.Context, queries *db.Queries, message discord.Message, observedAtText string) error {
+	// Replace the full attachment set so refreshed signed URLs are stored and
+	// attachments that disappeared from the latest payload are removed as well.
 	if err := queries.DeleteAttachmentsForMessage(ctx, message.ID); err != nil {
 		return fmt.Errorf("delete attachments: %w", err)
 	}
