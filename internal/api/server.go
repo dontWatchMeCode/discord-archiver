@@ -13,6 +13,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
+	webembed "github.com/dontWatchMeCode/discord-archiver"
 	"github.com/dontWatchMeCode/discord-archiver/internal/archive"
 	"github.com/dontWatchMeCode/discord-archiver/internal/db"
 )
@@ -240,11 +241,40 @@ func NewHandler(logger *slog.Logger, store *archive.Archive) http.Handler {
 	}, service.getMessage)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
+		if !webembed.HasAssets() {
+			if r.URL.Path != "/" {
+				http.NotFound(w, r)
+				return
+			}
+			http.Redirect(w, r, "/api/docs", http.StatusFound)
+			return
+		}
+
+		assets, err := webembed.Assets()
+		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
-		http.Redirect(w, r, "/api/docs", http.StatusFound)
+
+		cleanPath := path.Clean(r.URL.Path)
+		if cleanPath == "/" {
+			cleanPath = "/index.html"
+		}
+
+		filePath := strings.TrimPrefix(cleanPath, "/")
+		f, err := assets.Open(filePath)
+		if err != nil {
+			indexFile, indexErr := assets.Open("index.html")
+			if indexErr != nil {
+				http.NotFound(w, r)
+				return
+			}
+			indexFile.Close()
+			http.ServeFileFS(w, r, assets, "index.html")
+			return
+		}
+		f.Close()
+		http.ServeFileFS(w, r, assets, filePath)
 	})
 	return mux
 }
