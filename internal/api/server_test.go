@@ -24,7 +24,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 	server := httptest.NewServer(NewHandler(slog.Default(), store))
 	t.Cleanup(server.Close)
 
-	guildsResp := readJSON[[]tGuildSummary](t, server.URL+"/guilds")
+	guildsResp := readJSON[[]tGuildSummary](t, server.URL+"/api/guilds")
 	if len(guildsResp) != 2 {
 		t.Fatalf("expected 2 guilds, got %d", len(guildsResp))
 	}
@@ -32,7 +32,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected guild ID guild-1, got %q", guildsResp[0].ID)
 	}
 
-	channelsResp := readJSON[[]tChannelSummary](t, server.URL+"/channels?guild_id=guild-1")
+	channelsResp := readJSON[[]tChannelSummary](t, server.URL+"/api/channels?guild_id=guild-1")
 	if len(channelsResp) != 1 {
 		t.Fatalf("expected 1 channel, got %d", len(channelsResp))
 	}
@@ -40,7 +40,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected channel ID channel-1, got %q", channelsResp[0].ID)
 	}
 
-	messagesResp := readJSON[tListMessagesResponse](t, server.URL+"/channels/channel-1/messages?limit=1")
+	messagesResp := readJSON[tListMessagesResponse](t, server.URL+"/api/channels/channel-1/messages?limit=1")
 	if len(messagesResp.Messages) != 1 {
 		t.Fatalf("expected 1 message, got %d", len(messagesResp.Messages))
 	}
@@ -109,7 +109,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected local path sha256/ab/abc123, got %v", att.LocalPath)
 	}
 
-	detailResp := readJSON[tMessageDetailResponse](t, server.URL+"/messages/message-2")
+	detailResp := readJSON[tMessageDetailResponse](t, server.URL+"/api/messages/message-2")
 	if detailResp.Message.ID != "message-2" {
 		t.Fatalf("expected detail message ID message-2, got %q", detailResp.Message.ID)
 	}
@@ -135,7 +135,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected detail guild name Guild One, got %v", detailResp.Guild.Name)
 	}
 
-	searchResp := readJSON[tSearchMessagesResponse](t, server.URL+"/messages/search?query=archive&limit=2")
+	searchResp := readJSON[tSearchMessagesResponse](t, server.URL+"/api/messages/search?query=archive&limit=2")
 	if len(searchResp.Results) != 2 {
 		t.Fatalf("expected 2 search results on page 1, got %d", len(searchResp.Results))
 	}
@@ -155,7 +155,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected search pagination cursors when more results available")
 	}
 
-	searchPage2URL := server.URL + "/messages/search?query=archive&limit=2&cursor_created_at=" + *searchResp.NextCursorCreatedAt + "&cursor_id=" + *searchResp.NextCursorID
+	searchPage2URL := server.URL + "/api/messages/search?query=archive&limit=2&cursor_created_at=" + *searchResp.NextCursorCreatedAt + "&cursor_id=" + *searchResp.NextCursorID
 	searchPage2Resp := readJSON[tSearchMessagesResponse](t, searchPage2URL)
 	if len(searchPage2Resp.Results) != 1 {
 		t.Fatalf("expected 1 search result on page 2, got %d", len(searchPage2Resp.Results))
@@ -167,7 +167,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected no search pagination cursors when no more results")
 	}
 
-	guildSearchResp := readJSON[tSearchMessagesResponse](t, server.URL+"/messages/search?query=archive&guild_id=guild-1")
+	guildSearchResp := readJSON[tSearchMessagesResponse](t, server.URL+"/api/messages/search?query=archive&guild_id=guild-1")
 	if len(guildSearchResp.Results) != 2 {
 		t.Fatalf("expected 2 guild-filtered results, got %d", len(guildSearchResp.Results))
 	}
@@ -177,12 +177,12 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		}
 	}
 
-	channelSearchResp := readJSON[tSearchMessagesResponse](t, server.URL+"/messages/search?query=archive&channel_id=channel-2")
+	channelSearchResp := readJSON[tSearchMessagesResponse](t, server.URL+"/api/messages/search?query=archive&channel_id=channel-2")
 	if len(channelSearchResp.Results) != 1 || channelSearchResp.Results[0].Message.ID != "message-3" {
 		t.Fatalf("expected channel filter to return message-3, got %+v", channelSearchResp.Results)
 	}
 
-	dateSearchResp := readJSON[tSearchMessagesResponse](t, server.URL+"/messages/search?query=archive&created_after=2026-03-21T10:11:00Z")
+	dateSearchResp := readJSON[tSearchMessagesResponse](t, server.URL+"/api/messages/search?query=archive&created_after=2026-03-21T10:11:00Z")
 	if len(dateSearchResp.Results) != 2 {
 		t.Fatalf("expected 2 date-filtered results, got %d", len(dateSearchResp.Results))
 	}
@@ -190,12 +190,12 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected created_after filter to keep message-3 and message-2, got %+v", dateSearchResp.Results)
 	}
 
-	latestOnlyResp := readJSON[tSearchMessagesResponse](t, server.URL+"/messages/search?query=outdated")
+	latestOnlyResp := readJSON[tSearchMessagesResponse](t, server.URL+"/api/messages/search?query=outdated")
 	if len(latestOnlyResp.Results) != 0 {
 		t.Fatalf("expected outdated content search to ignore old versions, got %d results", len(latestOnlyResp.Results))
 	}
 
-	badSearchResp, badSearchBody := readErrorJSON(t, server.URL+"/messages/search?query=%20%20")
+	badSearchResp, badSearchBody := readErrorJSON(t, server.URL+"/api/messages/search?query=%20%20")
 	if badSearchResp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 for blank search query, got %d", badSearchResp.StatusCode)
 	}
@@ -203,7 +203,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected clear blank search error, got %s", badSearchBody)
 	}
 
-	badCreatedAfterResp, badCreatedAfterBody := readErrorJSON(t, server.URL+"/messages/search?query=archive&created_after=not-a-timestamp")
+	badCreatedAfterResp, badCreatedAfterBody := readErrorJSON(t, server.URL+"/api/messages/search?query=archive&created_after=not-a-timestamp")
 	if badCreatedAfterResp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid created_after, got %d", badCreatedAfterResp.StatusCode)
 	}
@@ -211,7 +211,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected clear invalid created_after error, got %s", badCreatedAfterBody)
 	}
 
-	badCursorResp, badCursorBody := readErrorJSON(t, server.URL+"/messages/search?query=archive&cursor_created_at=2026-03-21T10:11:00Z")
+	badCursorResp, badCursorBody := readErrorJSON(t, server.URL+"/api/messages/search?query=archive&cursor_created_at=2026-03-21T10:11:00Z")
 	if badCursorResp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 for partial search cursor, got %d", badCursorResp.StatusCode)
 	}
@@ -219,7 +219,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected clear partial search cursor error, got %s", badCursorBody)
 	}
 
-	notFoundResp, notFoundBody := readErrorJSON(t, server.URL+"/messages/missing-message")
+	notFoundResp, notFoundBody := readErrorJSON(t, server.URL+"/api/messages/missing-message")
 	if notFoundResp.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for missing message, got %d", notFoundResp.StatusCode)
 	}
@@ -227,7 +227,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected clear not found message, got %s", notFoundBody)
 	}
 
-	page2URL := server.URL + "/channels/channel-1/messages?limit=1&cursor_created_at=" + *messagesResp.NextCursorCreatedAt + "&cursor_id=" + *messagesResp.NextCursorID
+	page2URL := server.URL + "/api/channels/channel-1/messages?limit=1&cursor_created_at=" + *messagesResp.NextCursorCreatedAt + "&cursor_id=" + *messagesResp.NextCursorID
 	page2Resp := readJSON[tListMessagesResponse](t, page2URL)
 	if len(page2Resp.Messages) != 1 {
 		t.Fatalf("expected 1 message on page 2, got %d", len(page2Resp.Messages))
@@ -245,7 +245,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected no pagination cursors when no more results")
 	}
 
-	badListCursorResp, badListCursorBody := readErrorJSON(t, server.URL+"/channels/channel-1/messages?cursor_id=message-1")
+	badListCursorResp, badListCursorBody := readErrorJSON(t, server.URL+"/api/channels/channel-1/messages?cursor_id=message-1")
 	if badListCursorResp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 for partial list cursor, got %d", badListCursorResp.StatusCode)
 	}
@@ -253,7 +253,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected clear partial list cursor error, got %s", badListCursorBody)
 	}
 
-	statsResp := readJSON[tStatsResponse](t, server.URL+"/stats")
+	statsResp := readJSON[tStatsResponse](t, server.URL+"/api/stats")
 	if statsResp.MessageCount != 3 {
 		t.Fatalf("expected message count 3, got %d", statsResp.MessageCount)
 	}
@@ -266,7 +266,7 @@ func TestArchiveAPIDocs(t *testing.T) {
 	server := httptest.NewServer(NewHandler(slog.Default(), store))
 	t.Cleanup(server.Close)
 
-	docsResp, err := http.Get(server.URL + "/docs")
+	docsResp, err := http.Get(server.URL + "/api/docs")
 	if err != nil {
 		t.Fatalf("get docs: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestArchiveAPIDocs(t *testing.T) {
 		t.Fatalf("expected unknown route status 404, got %d", unknownResp.StatusCode)
 	}
 
-	openAPIResp, err := http.Get(server.URL + "/openapi.json")
+	openAPIResp, err := http.Get(server.URL + "/api/openapi.json")
 	if err != nil {
 		t.Fatalf("get openapi: %v", err)
 	}
@@ -311,11 +311,11 @@ func TestArchiveAPIDocs(t *testing.T) {
 
 	text := string(openAPIBody)
 	for _, needle := range []string{
-		"/guilds",
-		"/channels",
-		"/channels/{channel_id}/messages",
-		"/messages/search",
-		"/messages/{message_id}",
+		"/api/guilds",
+		"/api/channels",
+		"/api/channels/{channel_id}/messages",
+		"/api/messages/search",
+		"/api/messages/{message_id}",
 		"GuildSummary",
 		"ChannelSummary",
 		"MessageSummary",
@@ -344,11 +344,11 @@ func TestArchiveAPIDocs(t *testing.T) {
 	}
 
 	paths := mustMap(t, spec, "paths")
-	assertOperationHasParamExample(t, paths, "/channels/{channel_id}/messages", "get", "channel_id", "channel-1")
-	assertOperationHasParamExample(t, paths, "/channels/{channel_id}/messages", "get", "cursor_id", "message-2")
-	assertOperationHasParamExample(t, paths, "/messages/search", "get", "query", "archive")
-	assertOperationHasParamExample(t, paths, "/messages/search", "get", "created_after", "2026-03-21T10:11:00Z")
-	assertOperationHasParamExample(t, paths, "/messages/{message_id}", "get", "message_id", "message-2")
+	assertOperationHasParamExample(t, paths, "/api/channels/{channel_id}/messages", "get", "channel_id", "channel-1")
+	assertOperationHasParamExample(t, paths, "/api/channels/{channel_id}/messages", "get", "cursor_id", "message-2")
+	assertOperationHasParamExample(t, paths, "/api/messages/search", "get", "query", "archive")
+	assertOperationHasParamExample(t, paths, "/api/messages/search", "get", "created_after", "2026-03-21T10:11:00Z")
+	assertOperationHasParamExample(t, paths, "/api/messages/{message_id}", "get", "message_id", "message-2")
 
 	components := mustMap(t, spec, "components")
 	schemas := mustMap(t, components, "schemas")
