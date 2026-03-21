@@ -34,16 +34,15 @@ func NewServer(listen string, logger *slog.Logger, processor *ingest.Processor, 
 		if req == nil || req.URL == nil {
 			return req, nil
 		}
-		if discord.IsKnownHost(req.URL.Hostname()) {
-			return req, nil
+		if !discord.IsKnownHost(req.URL.Hostname()) {
+			logger.Debug("proxying non-discord request without inspection", "host", req.URL.Hostname(), "method", req.Method)
 		}
-		logger.Warn("rejecting non-discord proxy request", "host", req.URL.Hostname(), "method", req.Method)
-		return req, goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusForbidden, "proxy only allows Discord hosts")
+		return req, nil
 	})
 	proxyServer.OnRequest().HandleConnectFunc(func(host string, ctx *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
 		if !discord.IsKnownHost(connectHostname(host)) {
-			logger.Warn("rejecting non-discord CONNECT", "host", host)
-			return goproxy.RejectConnect, host
+			logger.Debug("proxying non-discord CONNECT without MITM", "host", host)
+			return goproxy.OkConnect, host
 		}
 		return &goproxy.ConnectAction{
 			Action:    goproxy.ConnectMitm,

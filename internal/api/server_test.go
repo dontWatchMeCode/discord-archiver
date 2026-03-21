@@ -53,6 +53,16 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected channel ID channel-1, got %q", channelsResp[0].ID)
 	}
 
+	currentUserResp := readJSON[tAuthorSummary](t, server.URL+"/api/users/@me")
+	if currentUserResp.ID != "user-1" {
+		t.Fatalf("expected current user user-1, got %q", currentUserResp.ID)
+	}
+
+	recipientsResp := readJSON[[]tAuthorSummary](t, server.URL+"/api/channels/channel-dm/recipients")
+	if len(recipientsResp) != 1 || recipientsResp[0].ID != "user-2" {
+		t.Fatalf("expected DM recipient user-2, got %+v", recipientsResp)
+	}
+
 	messagesResp := readJSON[tListMessagesResponse](t, server.URL+"/api/channels/channel-1/messages?limit=1")
 	if len(messagesResp.Messages) != 1 {
 		t.Fatalf("expected 1 message, got %d", len(messagesResp.Messages))
@@ -267,8 +277,8 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 	}
 
 	statsResp := readJSON[tStatsResponse](t, server.URL+"/api/stats")
-	if statsResp.MessageCount != 3 {
-		t.Fatalf("expected message count 3, got %d", statsResp.MessageCount)
+	if statsResp.MessageCount != 4 {
+		t.Fatalf("expected message count 4, got %d", statsResp.MessageCount)
 	}
 }
 
@@ -316,7 +326,9 @@ func TestArchiveAPIDocs(t *testing.T) {
 	text := string(openAPIBody)
 	for _, needle := range []string{
 		"/api/guilds",
+		"/api/users/@me",
 		"/api/channels",
+		"/api/channels/{channel_id}/recipients",
 		"/api/channels/{channel_id}/messages",
 		"/api/messages/search",
 		"/api/messages/{message_id}",
@@ -761,6 +773,15 @@ func seedArchive(t *testing.T, store *archive.Archive) {
 		t.Fatalf("insert empty channel: %v", err)
 	}
 
+	if err := queries.UpsertChannel(ctx, db.UpsertChannelParams{
+		ID:        "channel-dm",
+		Name:      sql.NullString{String: "dm-fallback", Valid: true},
+		Type:      sql.NullInt64{Int64: 1, Valid: true},
+		UpdatedAt: "2026-03-21T10:05:50Z",
+	}); err != nil {
+		t.Fatalf("insert dm channel: %v", err)
+	}
+
 	if err := queries.UpsertUser(ctx, db.UpsertUserParams{
 		ID:         "user-1",
 		Username:   sql.NullString{String: "archiver", Valid: true},
@@ -772,10 +793,38 @@ func seedArchive(t *testing.T, store *archive.Archive) {
 		t.Fatalf("insert user: %v", err)
 	}
 
+	if err := queries.UpsertUser(ctx, db.UpsertUserParams{
+		ID:         "user-2",
+		Username:   sql.NullString{String: "friend", Valid: true},
+		GlobalName: sql.NullString{String: "Best Friend", Valid: true},
+		AvatarUrl:  sql.NullString{String: "https://cdn.example/friend.png", Valid: true},
+		IsBot:      0,
+		UpdatedAt:  "2026-03-21T10:06:10Z",
+	}); err != nil {
+		t.Fatalf("insert user 2: %v", err)
+	}
+
+	if err := queries.UpsertArchiveMeta(ctx, db.UpsertArchiveMetaParams{
+		Key:       "self_user_id",
+		Value:     "user-1",
+		UpdatedAt: "2026-03-21T10:06:20Z",
+	}); err != nil {
+		t.Fatalf("insert self user meta: %v", err)
+	}
+
+	if err := queries.UpsertChannelRecipient(ctx, db.UpsertChannelRecipientParams{
+		ChannelID:  "channel-dm",
+		UserID:     "user-2",
+		LastSeenAt: sql.NullString{String: "2026-03-21T10:06:30Z", Valid: true},
+	}); err != nil {
+		t.Fatalf("insert channel recipient: %v", err)
+	}
+
 	insertMessage(t, queries, "message-1", "channel-1", "guild-1", "user-1", "older archive", "2026-03-21T10:10:00Z")
 	insertMessage(t, queries, "message-2", "channel-1", "guild-1", "user-1", "outdated keyword", "2026-03-21T10:11:00Z")
 	insertMessageVersion(t, queries, "message-2", "archive keyword", "2026-03-21T10:11:30Z")
 	insertMessage(t, queries, "message-3", "channel-2", "guild-2", "user-1", "archive remote", "2026-03-21T10:12:00Z")
+	insertMessage(t, queries, "message-4", "channel-dm", "", "user-2", "hello from dm", "2026-03-21T10:13:00Z")
 
 	if err := queries.InsertAttachment(ctx, db.InsertAttachmentParams{
 		ID:           "attach-1",

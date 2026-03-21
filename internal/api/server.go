@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -17,6 +18,8 @@ import (
 	"github.com/dontWatchMeCode/discord-archiver/internal/archive"
 	"github.com/dontWatchMeCode/discord-archiver/internal/db"
 )
+
+var mentionPattern = regexp.MustCompile(`<@!?(\d+)>`)
 
 const (
 	defaultMessageLimit = 50
@@ -134,6 +137,18 @@ type authorSummary struct {
 	IsBot      bool    `json:"is_bot" doc:"Whether the author is a bot account." example:"false"`
 }
 
+type getCurrentUserResponse struct {
+	Body authorSummary `json:"body"`
+}
+
+type listChannelRecipientsInput struct {
+	ChannelID string `path:"channel_id" doc:"Discord channel ID." example:"channel-1"`
+}
+
+type listChannelRecipientsResponse struct {
+	Body []authorSummary `json:"body"`
+}
+
 type attachmentSummary struct {
 	ID                  string  `json:"id" doc:"Discord attachment ID." example:"attach-1"`
 	URL                 string  `json:"url" doc:"Original attachment URL captured from Discord." example:"https://cdn.example/attach.png"`
@@ -153,6 +168,7 @@ type messageSummary struct {
 	GuildID         *string             `json:"guild_id,omitempty" doc:"Guild that contains the message when applicable." example:"guild-1"`
 	AuthorID        *string             `json:"author_id,omitempty" doc:"Author ID captured on the message." example:"user-1"`
 	Author          *authorSummary      `json:"author,omitempty" doc:"Author data when author_id is present and user exists."`
+	Mentions        []authorSummary     `json:"mentions,omitempty" doc:"Resolved users mentioned in the message content, in appearance order."`
 	Attachments     []attachmentSummary `json:"attachments" doc:"List of attachments for this message."`
 	CreatedAt       string              `json:"created_at" doc:"Message creation timestamp." example:"2026-03-21T10:11:00Z"`
 	FirstSeenAt     string              `json:"first_seen_at" doc:"When the archiver first observed the message." example:"2026-03-21T10:11:00Z"`
@@ -229,6 +245,15 @@ func NewHandler(logger *slog.Logger, store *archive.Archive, mediaDir string) ht
 	}, service.stats)
 
 	huma.Register(api, huma.Operation{
+		OperationID: "get-current-user",
+		Method:      http.MethodGet,
+		Path:        "/api/users/@me",
+		Summary:     "Get the archived current user",
+		Errors:      []int{http.StatusNotFound},
+		Tags:        []string{"Meta"},
+	}, service.getCurrentUser)
+
+	huma.Register(api, huma.Operation{
 		OperationID: "list-guilds",
 		Method:      http.MethodGet,
 		Path:        "/api/guilds",
@@ -254,6 +279,15 @@ func NewHandler(logger *slog.Logger, store *archive.Archive, mediaDir string) ht
 		Description: "Returns paginated message history using the latest stored version for each message.",
 		Tags:        []string{"Messages"},
 	}, service.listMessages)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-channel-recipients",
+		Method:      http.MethodGet,
+		Path:        "/api/channels/{channel_id}/recipients",
+		Summary:     "List archived DM recipients for a channel",
+		Description: "Returns known channel recipients when the archive captured DM recipient metadata.",
+		Tags:        []string{"Channels"},
+	}, service.listChannelRecipients)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "search-messages",
@@ -387,6 +421,30 @@ func (s *service) stats(ctx context.Context, _ *struct{}) (*statsResponse, error
 	return out, nil
 }
 
+func (s *service) getCurrentUser(ctx context.Context, _ *struct{}) (*getCurrentUserResponse, error) {
+	selfUserID, err := s.loadSelfUserID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if selfUserID == "" {
+		return nil, huma.Error404NotFound("current user not found")
+	}
+
+	authorMap, avatarMap, err := s.loadAuthorsByIDs(ctx, []string{selfUserID})
+	if err != nil {
+		return nil, err
+	}
+
+	author, ok := authorMap[selfUserID]
+	if !ok {
+		return nil, huma.Error404NotFound("current user not found")
+	}
+
+	out := &getCurrentUserResponse{}
+	out.Body = hydrateAuthorSummary(author, avatarMap)
+	return out, nil
+}
+
 func (s *service) listGuilds(ctx context.Context, _ *struct{}) (*listGuildsResponse, error) {
 	guilds, err := s.store.Queries.ListGuilds(ctx)
 	if err != nil {
@@ -432,6 +490,35 @@ func (s *service) listChannels(ctx context.Context, input *listChannelsInput) (*
 	}
 
 	return &listChannelsResponse{Body: items}, nil
+}
+
+func (s *service) listChannelRecipients(ctx context.Context, input *listChannelRecipientsInput) (*listChannelRecipientsResponse, error) {
+	relations, err := s.store.Queries.GetChannelRecipientsByChannelIDs(ctx, []string{input.ChannelID})
+	if err != nil {
+		s.logger.Error("get channel recipients", "error", err, "channel_id", input.ChannelID)
+		return nil, huma.Error500InternalServerError("get channel recipients")
+	}
+
+	userIDs := make([]string, 0, len(relations))
+	for _, relation := range relations {
+		userIDs = append(userIDs, relation.UserID)
+	}
+
+	authorMap, avatarMap, err := s.loadAuthorsByIDs(ctx, userIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	out := &listChannelRecipientsResponse{Body: make([]authorSummary, 0, len(relations))}
+	for _, relation := range relations {
+		author, ok := authorMap[relation.UserID]
+		if !ok {
+			continue
+		}
+		out.Body = append(out.Body, hydrateAuthorSummary(author, avatarMap))
+	}
+
+	return out, nil
 }
 
 func (s *service) listMessages(ctx context.Context, input *listMessagesInput) (*listMessagesResponse, error) {
@@ -639,30 +726,17 @@ func (s *service) loadMessageRelations(ctx context.Context, records []messageRec
 			authorIDSet[record.AuthorID.String] = true
 			authorIDs = append(authorIDs, record.AuthorID.String)
 		}
-	}
-
-	authorMap := make(map[string]db.User)
-	if len(authorIDs) > 0 {
-		authors, err := s.store.Queries.GetUsersByIDs(ctx, authorIDs)
-		if err != nil {
-			s.logger.Error("get authors", "error", err)
-			return nil, nil, nil, huma.Error500InternalServerError("get message authors")
-		}
-		for _, author := range authors {
-			authorMap[author.ID] = author
+		for _, userID := range extractMentionUserIDs(record.Content) {
+			if !authorIDSet[userID] {
+				authorIDSet[userID] = true
+				authorIDs = append(authorIDs, userID)
+			}
 		}
 	}
 
-	avatarMap := make(map[string]db.UserAvatar)
-	if len(authorIDs) > 0 {
-		avatars, err := s.store.Queries.GetUserAvatarsByUserIDs(ctx, authorIDs)
-		if err != nil {
-			s.logger.Error("get user avatars", "error", err)
-			return nil, nil, nil, huma.Error500InternalServerError("get message author avatars")
-		}
-		for _, avatar := range avatars {
-			avatarMap[avatar.UserID] = avatar
-		}
+	authorMap, avatarMap, err := s.loadAuthorsByIDs(ctx, authorIDs)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 
 	attachments, err := s.store.Queries.GetAttachmentsByMessageIDs(ctx, messageIDs)
@@ -677,6 +751,46 @@ func (s *service) loadMessageRelations(ctx context.Context, records []messageRec
 	}
 
 	return authorMap, avatarMap, attachmentMap, nil
+}
+
+func (s *service) loadAuthorsByIDs(ctx context.Context, authorIDs []string) (map[string]db.User, map[string]db.UserAvatar, error) {
+	authorMap := make(map[string]db.User)
+	avatarMap := make(map[string]db.UserAvatar)
+	if len(authorIDs) == 0 {
+		return authorMap, avatarMap, nil
+	}
+
+	authors, err := s.store.Queries.GetUsersByIDs(ctx, authorIDs)
+	if err != nil {
+		s.logger.Error("get authors", "error", err)
+		return nil, nil, huma.Error500InternalServerError("get authors")
+	}
+	for _, author := range authors {
+		authorMap[author.ID] = author
+	}
+
+	avatars, err := s.store.Queries.GetUserAvatarsByUserIDs(ctx, authorIDs)
+	if err != nil {
+		s.logger.Error("get user avatars", "error", err)
+		return nil, nil, huma.Error500InternalServerError("get author avatars")
+	}
+	for _, avatar := range avatars {
+		avatarMap[avatar.UserID] = avatar
+	}
+
+	return authorMap, avatarMap, nil
+}
+
+func (s *service) loadSelfUserID(ctx context.Context) (string, error) {
+	meta, err := s.store.Queries.GetArchiveMeta(ctx, "self_user_id")
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		s.logger.Error("get archive meta", "error", err, "key", "self_user_id")
+		return "", huma.Error500InternalServerError("get current user metadata")
+	}
+	return meta.Value, nil
 }
 
 func (s *service) loadMessageContexts(ctx context.Context, records []messageRecord) (map[string]db.Channel, map[string]db.Guild, error) {
@@ -725,6 +839,25 @@ func (s *service) loadMessageContexts(ctx context.Context, records []messageReco
 	return channelMap, guildMap, nil
 }
 
+func extractMentionUserIDs(content string) []string {
+	matches := mentionPattern.FindAllStringSubmatch(content, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+
+	userIDs := make([]string, 0, len(matches))
+	seen := make(map[string]bool, len(matches))
+	for _, match := range matches {
+		if len(match) < 2 || seen[match[1]] {
+			continue
+		}
+		seen[match[1]] = true
+		userIDs = append(userIDs, match[1])
+	}
+
+	return userIDs
+}
+
 func (s *service) loadGuildIconMap(ctx context.Context, guildIDs []string) (map[string]db.GuildIcon, error) {
 	iconMap := make(map[string]db.GuildIcon)
 	if len(guildIDs) == 0 {
@@ -770,6 +903,22 @@ func hydrateGuildSummary(guild db.Guild, iconMap map[string]db.GuildIcon) guildS
 	}
 }
 
+func hydrateAuthorSummary(author db.User, avatarMap map[string]db.UserAvatar) authorSummary {
+	avatarURL := nullableString(author.AvatarUrl)
+	if avatar, hasAvatar := avatarMap[author.ID]; hasAvatar && avatar.Sha256.Valid && avatar.Sha256.String != "" {
+		localURL := mediaLocalURL(avatar.Sha256.String)
+		avatarURL = &localURL
+	}
+
+	return authorSummary{
+		ID:         author.ID,
+		Username:   nullableString(author.Username),
+		GlobalName: nullableString(author.GlobalName),
+		AvatarURL:  avatarURL,
+		IsBot:      author.IsBot != 0,
+	}
+}
+
 func hydrateMessageSummary(record messageRecord, authorMap map[string]db.User, avatarMap map[string]db.UserAvatar, attachmentMap map[string][]db.Attachment) messageSummary {
 	msg := messageSummary{
 		ID:              record.ID,
@@ -787,19 +936,17 @@ func hydrateMessageSummary(record messageRecord, authorMap map[string]db.User, a
 
 	if record.AuthorID.Valid {
 		if author, ok := authorMap[record.AuthorID.String]; ok {
-			avatarURL := nullableString(author.AvatarUrl)
-			if avatar, hasAvatar := avatarMap[record.AuthorID.String]; hasAvatar && avatar.Sha256.Valid && avatar.Sha256.String != "" {
-				localURL := mediaLocalURL(avatar.Sha256.String)
-				avatarURL = &localURL
-			}
-			msg.Author = &authorSummary{
-				ID:         author.ID,
-				Username:   nullableString(author.Username),
-				GlobalName: nullableString(author.GlobalName),
-				AvatarURL:  avatarURL,
-				IsBot:      author.IsBot != 0,
-			}
+			authorSummary := hydrateAuthorSummary(author, avatarMap)
+			msg.Author = &authorSummary
 		}
+	}
+
+	for _, userID := range extractMentionUserIDs(record.Content) {
+		author, ok := authorMap[userID]
+		if !ok {
+			continue
+		}
+		msg.Mentions = append(msg.Mentions, hydrateAuthorSummary(author, avatarMap))
 	}
 
 	if msgAtts, ok := attachmentMap[record.ID]; ok {

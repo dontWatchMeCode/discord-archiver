@@ -572,6 +572,93 @@ func TestIngestRESTGuildListStoresGuildNameAndIcon(t *testing.T) {
 	}
 }
 
+func TestIngestRESTCurrentUserStoresSelfUserID(t *testing.T) {
+	t.Parallel()
+
+	store, err := archive.Open(context.Background(), filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatalf("open archive: %v", err)
+	}
+	defer store.Close()
+
+	service := NewService(store)
+	body := []byte(`{
+		"id": "111111111111111111",
+		"username": "self-user",
+		"global_name": "Self User",
+		"avatar": "avatarhash"
+	}`)
+
+	kind, count, err := service.IngestRESTResponse(context.Background(), "https://discord.com/api/v9/users/@me", body, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("ingest current user: %v", err)
+	}
+	if kind != "current_user" {
+		t.Fatalf("expected current_user kind, got %s", kind)
+	}
+	if count != 1 {
+		t.Fatalf("expected 1 ingested user, got %d", count)
+	}
+
+	var selfUserID string
+	if err := store.DB.QueryRowContext(context.Background(), "SELECT value FROM archive_meta WHERE key = ?", "self_user_id").Scan(&selfUserID); err != nil {
+		t.Fatalf("load self user id: %v", err)
+	}
+	if selfUserID != "111111111111111111" {
+		t.Fatalf("expected self user id to be stored, got %s", selfUserID)
+	}
+	var username string
+	if err := store.DB.QueryRowContext(context.Background(), "SELECT username FROM users WHERE id = ?", "111111111111111111").Scan(&username); err != nil {
+		t.Fatalf("load current user: %v", err)
+	}
+	if username != "self-user" {
+		t.Fatalf("expected current user username self-user, got %s", username)
+	}
+}
+
+func TestIngestRESTChannelStoresDMRecipients(t *testing.T) {
+	t.Parallel()
+
+	store, err := archive.Open(context.Background(), filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatalf("open archive: %v", err)
+	}
+	defer store.Close()
+
+	service := NewService(store)
+	body := []byte(`{
+		"id": "222222222222222222",
+		"type": 1,
+		"recipients": [
+			{
+				"id": "333333333333333333",
+				"username": "friend",
+				"global_name": "Best Friend",
+				"avatar": "friendhash"
+			}
+		]
+	}`)
+
+	kind, count, err := service.IngestRESTResponse(context.Background(), "https://discord.com/api/v9/channels/222222222222222222", body, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("ingest dm channel: %v", err)
+	}
+	if kind != "channel" {
+		t.Fatalf("expected channel kind, got %s", kind)
+	}
+	if count != 1 {
+		t.Fatalf("expected 1 ingested channel, got %d", count)
+	}
+
+	var recipientID string
+	if err := store.DB.QueryRowContext(context.Background(), "SELECT user_id FROM channel_recipients WHERE channel_id = ?", "222222222222222222").Scan(&recipientID); err != nil {
+		t.Fatalf("load channel recipient: %v", err)
+	}
+	if recipientID != "333333333333333333" {
+		t.Fatalf("expected recipient id 333333333333333333, got %s", recipientID)
+	}
+}
+
 func TestGuildIconURLChangeResetsDownloadState(t *testing.T) {
 	t.Parallel()
 

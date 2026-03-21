@@ -86,11 +86,12 @@ func (g Guild) EffectiveIcon() string {
 }
 
 type Channel struct {
-	ID      string `json:"id"`
-	GuildID string `json:"guild_id"`
-	Name    string `json:"name"`
-	Type    int64  `json:"type"`
-	Topic   string `json:"topic"`
+	ID         string `json:"id"`
+	GuildID    string `json:"guild_id"`
+	Name       string `json:"name"`
+	Type       int64  `json:"type"`
+	Topic      string `json:"topic"`
+	Recipients []User `json:"recipients"`
 }
 
 type Attachment struct {
@@ -133,7 +134,9 @@ type GatewayPayload struct {
 }
 
 type ReadyEvent struct {
-	Guilds []ReadyGuild `json:"guilds"`
+	User            User         `json:"user"`
+	Guilds          []ReadyGuild `json:"guilds"`
+	PrivateChannels []Channel    `json:"private_channels"`
 }
 
 type ReadyGuild struct {

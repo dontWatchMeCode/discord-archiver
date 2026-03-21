@@ -21,6 +21,16 @@ func (q *Queries) DeleteAttachmentsForMessage(ctx context.Context, messageID str
 	return err
 }
 
+const deleteChannelRecipients = `-- name: DeleteChannelRecipients :exec
+DELETE FROM channel_recipients
+WHERE channel_id = ?
+`
+
+func (q *Queries) DeleteChannelRecipients(ctx context.Context, channelID string) error {
+	_, err := q.db.ExecContext(ctx, deleteChannelRecipients, channelID)
+	return err
+}
+
 const deleteOtherAttachmentsForMessage = `-- name: DeleteOtherAttachmentsForMessage :exec
 DELETE FROM attachments
 WHERE message_id = ?
@@ -43,6 +53,33 @@ func (q *Queries) DeleteOtherAttachmentsForMessage(ctx context.Context, arg Dele
 		query = strings.Replace(query, "/*SLICE:attachment_ids*/?", strings.Repeat(",?", len(arg.AttachmentIds))[1:], 1)
 	} else {
 		query = strings.Replace(query, "/*SLICE:attachment_ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
+
+const deleteOtherChannelRecipients = `-- name: DeleteOtherChannelRecipients :exec
+DELETE FROM channel_recipients
+WHERE channel_id = ?
+  AND user_id NOT IN (/*SLICE:user_ids*/?)
+`
+
+type DeleteOtherChannelRecipientsParams struct {
+	ChannelID string   `json:"channel_id"`
+	UserIds   []string `json:"user_ids"`
+}
+
+func (q *Queries) DeleteOtherChannelRecipients(ctx context.Context, arg DeleteOtherChannelRecipientsParams) error {
+	query := deleteOtherChannelRecipients
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ChannelID)
+	if len(arg.UserIds) > 0 {
+		for _, v := range arg.UserIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:user_ids*/?", strings.Repeat(",?", len(arg.UserIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:user_ids*/?", "NULL", 1)
 	}
 	_, err := q.db.ExecContext(ctx, query, queryParams...)
 	return err
@@ -77,6 +114,19 @@ func (q *Queries) GetAllSha256(ctx context.Context) ([]sql.NullString, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const getArchiveMeta = `-- name: GetArchiveMeta :one
+SELECT key, value, updated_at
+FROM archive_meta
+WHERE key = ?
+`
+
+func (q *Queries) GetArchiveMeta(ctx context.Context, key string) (ArchiveMetum, error) {
+	row := q.db.QueryRowContext(ctx, getArchiveMeta, key)
+	var i ArchiveMetum
+	err := row.Scan(&i.Key, &i.Value, &i.UpdatedAt)
+	return i, err
 }
 
 const getAttachmentsByMessageIDs = `-- name: GetAttachmentsByMessageIDs :many
@@ -148,6 +198,45 @@ func (q *Queries) GetChannelByID(ctx context.Context, id string) (Channel, error
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getChannelRecipientsByChannelIDs = `-- name: GetChannelRecipientsByChannelIDs :many
+SELECT channel_id, user_id, last_seen_at
+FROM channel_recipients
+WHERE channel_id IN (/*SLICE:channel_ids*/?)
+`
+
+func (q *Queries) GetChannelRecipientsByChannelIDs(ctx context.Context, channelIds []string) ([]ChannelRecipient, error) {
+	query := getChannelRecipientsByChannelIDs
+	var queryParams []interface{}
+	if len(channelIds) > 0 {
+		for _, v := range channelIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:channel_ids*/?", strings.Repeat(",?", len(channelIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:channel_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChannelRecipient{}
+	for rows.Next() {
+		var i ChannelRecipient
+		if err := rows.Scan(&i.ChannelID, &i.UserID, &i.LastSeenAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getChannelsByIDs = `-- name: GetChannelsByIDs :many
@@ -1163,6 +1252,25 @@ func (q *Queries) SearchMessages(ctx context.Context, arg SearchMessagesParams) 
 	return items, nil
 }
 
+const upsertArchiveMeta = `-- name: UpsertArchiveMeta :exec
+INSERT INTO archive_meta (key, value, updated_at)
+VALUES (?, ?, ?)
+ON CONFLICT(key) DO UPDATE SET
+    value = excluded.value,
+    updated_at = excluded.updated_at
+`
+
+type UpsertArchiveMetaParams struct {
+	Key       string `json:"key"`
+	Value     string `json:"value"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+func (q *Queries) UpsertArchiveMeta(ctx context.Context, arg UpsertArchiveMetaParams) error {
+	_, err := q.db.ExecContext(ctx, upsertArchiveMeta, arg.Key, arg.Value, arg.UpdatedAt)
+	return err
+}
+
 const upsertChannel = `-- name: UpsertChannel :exec
 INSERT INTO channels (id, guild_id, name, type, topic, updated_at)
 VALUES (?, ?, ?, ?, ?, ?)
@@ -1192,6 +1300,24 @@ func (q *Queries) UpsertChannel(ctx context.Context, arg UpsertChannelParams) er
 		arg.Topic,
 		arg.UpdatedAt,
 	)
+	return err
+}
+
+const upsertChannelRecipient = `-- name: UpsertChannelRecipient :exec
+INSERT INTO channel_recipients (channel_id, user_id, last_seen_at)
+VALUES (?, ?, ?)
+ON CONFLICT(channel_id, user_id) DO UPDATE SET
+    last_seen_at = excluded.last_seen_at
+`
+
+type UpsertChannelRecipientParams struct {
+	ChannelID  string         `json:"channel_id"`
+	UserID     string         `json:"user_id"`
+	LastSeenAt sql.NullString `json:"last_seen_at"`
+}
+
+func (q *Queries) UpsertChannelRecipient(ctx context.Context, arg UpsertChannelRecipientParams) error {
+	_, err := q.db.ExecContext(ctx, upsertChannelRecipient, arg.ChannelID, arg.UserID, arg.LastSeenAt)
 	return err
 }
 

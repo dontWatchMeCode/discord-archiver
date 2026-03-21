@@ -11,10 +11,14 @@ import (
 
 type Querier interface {
 	DeleteAttachmentsForMessage(ctx context.Context, messageID string) error
+	DeleteChannelRecipients(ctx context.Context, channelID string) error
 	DeleteOtherAttachmentsForMessage(ctx context.Context, arg DeleteOtherAttachmentsForMessageParams) error
+	DeleteOtherChannelRecipients(ctx context.Context, arg DeleteOtherChannelRecipientsParams) error
 	GetAllSha256(ctx context.Context) ([]sql.NullString, error)
+	GetArchiveMeta(ctx context.Context, key string) (ArchiveMetum, error)
 	GetAttachmentsByMessageIDs(ctx context.Context, messageIds []string) ([]Attachment, error)
 	GetChannelByID(ctx context.Context, id string) (Channel, error)
+	GetChannelRecipientsByChannelIDs(ctx context.Context, channelIds []string) ([]ChannelRecipient, error)
 	GetChannelsByIDs(ctx context.Context, ids []string) ([]Channel, error)
 	GetGuildByID(ctx context.Context, id string) (Guild, error)
 	GetGuildIconsByGuildIDs(ctx context.Context, guildIds []string) ([]GuildIcon, error)
@@ -40,7 +44,9 @@ type Querier interface {
 	MarkMessageDeleted(ctx context.Context, arg MarkMessageDeletedParams) error
 	MarkUserAvatarDownloaded(ctx context.Context, arg MarkUserAvatarDownloadedParams) error
 	SearchMessages(ctx context.Context, arg SearchMessagesParams) ([]SearchMessagesRow, error)
+	UpsertArchiveMeta(ctx context.Context, arg UpsertArchiveMetaParams) error
 	UpsertChannel(ctx context.Context, arg UpsertChannelParams) error
+	UpsertChannelRecipient(ctx context.Context, arg UpsertChannelRecipientParams) error
 	UpsertGuild(ctx context.Context, arg UpsertGuildParams) error
 	UpsertGuildIcon(ctx context.Context, arg UpsertGuildIconParams) error
 	UpsertMessage(ctx context.Context, arg UpsertMessageParams) error

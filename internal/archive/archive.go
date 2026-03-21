@@ -40,6 +40,7 @@ func Open(ctx context.Context, path string) (*Archive, error) {
 		func() error { return migrateAttachmentsCanonicalURL(ctx, database) },
 		func() error { return migrateAttachmentsMedia(ctx, database) },
 		func() error { return migrateIconsAvatars(ctx, database) },
+		func() error { return migrateDMMetadata(ctx, database) },
 		func() error { return migrateSortableTimestamps(ctx, database) },
 	}
 	for _, step := range steps {
@@ -156,6 +157,36 @@ func migrateIconsAvatars(ctx context.Context, database *sql.DB) error {
 	})
 }
 
+func migrateDMMetadata(ctx context.Context, database *sql.DB) error {
+	return execSchemaStatements(ctx, database, []schemaStatement{
+		{
+			name: "create channel_recipients table",
+			sql: `
+				CREATE TABLE IF NOT EXISTS channel_recipients (
+					channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+					user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+					last_seen_at TEXT,
+					PRIMARY KEY (channel_id, user_id)
+				)
+			`,
+		},
+		{
+			name: "create channel_recipients index",
+			sql:  `CREATE INDEX IF NOT EXISTS idx_channel_recipients_channel ON channel_recipients(channel_id)`,
+		},
+		{
+			name: "create archive_meta table",
+			sql: `
+				CREATE TABLE IF NOT EXISTS archive_meta (
+					key TEXT PRIMARY KEY,
+					value TEXT NOT NULL,
+					updated_at TEXT NOT NULL
+				)
+			`,
+		},
+	})
+}
+
 type timestampColumn struct {
 	table  string
 	column string
@@ -181,6 +212,8 @@ func migrateSortableTimestamps(ctx context.Context, database *sql.DB) error {
 		{table: "user_avatars", column: "downloaded_at"},
 		{table: "user_avatars", column: "last_seen_at"},
 		{table: "user_avatars", column: "download_attempted_at"},
+		{table: "channel_recipients", column: "last_seen_at"},
+		{table: "archive_meta", column: "updated_at"},
 	}
 
 	for _, item := range columns {

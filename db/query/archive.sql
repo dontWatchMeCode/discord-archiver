@@ -161,6 +161,38 @@ UPDATE guild_icons
 SET downloaded_at = ?, sha256 = ?
 WHERE guild_id = ?;
 
+-- name: UpsertChannelRecipient :exec
+INSERT INTO channel_recipients (channel_id, user_id, last_seen_at)
+VALUES (?, ?, ?)
+ON CONFLICT(channel_id, user_id) DO UPDATE SET
+    last_seen_at = excluded.last_seen_at;
+
+-- name: DeleteOtherChannelRecipients :exec
+DELETE FROM channel_recipients
+WHERE channel_id = ?
+  AND user_id NOT IN (sqlc.slice('user_ids'));
+
+-- name: DeleteChannelRecipients :exec
+DELETE FROM channel_recipients
+WHERE channel_id = ?;
+
+-- name: GetChannelRecipientsByChannelIDs :many
+SELECT channel_id, user_id, last_seen_at
+FROM channel_recipients
+WHERE channel_id IN (sqlc.slice('channel_ids'));
+
+-- name: UpsertArchiveMeta :exec
+INSERT INTO archive_meta (key, value, updated_at)
+VALUES (?, ?, ?)
+ON CONFLICT(key) DO UPDATE SET
+    value = excluded.value,
+    updated_at = excluded.updated_at;
+
+-- name: GetArchiveMeta :one
+SELECT key, value, updated_at
+FROM archive_meta
+WHERE key = ?;
+
 -- name: UpsertUserAvatar :exec
 INSERT INTO user_avatars (user_id, avatar_url, last_seen_at)
 VALUES (?, ?, ?)

@@ -3,6 +3,8 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, type ChannelSummary, type MessageSummary } from '@/shared/api'
 import { useArchiveData } from '@/shared/composables/useArchiveData'
+import { authorDisplayName, buildMessageAuthorLookup, mentionAvatarUrl, mentionInitial, messageFragments } from '@/shared/messageMentions'
+import MessageAttachments from '@/shared/components/MessageAttachments.vue'
 
 const PAGE_SIZE = 50
 
@@ -17,12 +19,18 @@ const error = ref<string | null>(null)
 const selectedChannel = ref<ChannelSummary | null>(null)
 const messagesScrollContainer = ref<HTMLElement | null>(null)
 
-const { getChannelById } = useArchiveData()
+const { channelDisplayName, getChannelById } = useArchiveData()
 
 const selectedChannelId = computed(() => {
   const channelId = route.params.channelId
   return typeof channelId === 'string' ? channelId : null
 })
+
+const authorLookup = computed(() => buildMessageAuthorLookup(messages.value))
+
+function fragmentsForMessage(message: MessageSummary) {
+  return messageFragments(message.content, authorLookup.value)
+}
 
 function updatePaginationState(nextCreatedAt?: string, nextId?: string) {
   nextCursorCreatedAt.value = nextCreatedAt
@@ -110,8 +118,8 @@ watch(selectedChannelId, async (newId) => {
     <header class="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-4 border-b border-white/5 bg-[#313338] px-5 py-4">
       <div class="min-w-0">
         <div class="flex items-center gap-2 text-[#f2f3f5]">
-          <span class="text-xl text-[#949ba4]">#</span>
-          <h1 class="truncate text-base font-semibold">{{ selectedChannel?.name ?? 'Select a channel' }}</h1>
+          <span class="text-xl text-[#949ba4]">{{ selectedChannel?.guild_id ? '#' : '@' }}</span>
+          <h1 class="truncate text-base font-semibold">{{ channelDisplayName(selectedChannel) || 'Select a channel' }}</h1>
         </div>
         <p class="mt-1 truncate text-sm text-[#949ba4]">
           {{ selectedChannel?.topic ?? 'Browse archived messages in a familiar Discord-style layout.' }}
@@ -163,11 +171,36 @@ watch(selectedChannelId, async (newId) => {
 
           <div class="min-w-0">
             <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span class="font-medium text-[#f2f3f5]">{{ msg.author?.username ?? 'Unknown' }}</span>
+              <span class="font-medium text-[#f2f3f5]">{{ authorDisplayName(msg.author) }}</span>
               <span v-if="msg.author?.global_name" class="text-sm text-[#949ba4]">{{ msg.author.global_name }}</span>
               <span class="text-xs text-[#949ba4]">{{ new Date(msg.created_at).toLocaleString() }}</span>
             </div>
-            <p class="mt-1 whitespace-pre-wrap break-words text-[15px] leading-6 text-[#dbdee1]">{{ msg.content || '(no content)' }}</p>
+            <p v-if="fragmentsForMessage(msg).length" class="mt-1 whitespace-pre-wrap break-words text-[15px] leading-6 text-[#dbdee1]">
+              <template v-for="(fragment, index) in fragmentsForMessage(msg)" :key="`${msg.id}-${index}`">
+                <span v-if="fragment.type === 'text'">{{ fragment.value }}</span>
+                <span
+                  v-else
+                  class="mx-0.5 inline-flex items-center gap-1 rounded-full border border-[#3f4552] bg-[#2b3242] px-2 py-0.5 align-text-bottom text-[13px] font-medium text-[#f2f3f5]"
+                >
+                  <img
+                    v-if="mentionAvatarUrl(fragment)"
+                    :src="mentionAvatarUrl(fragment)"
+                    :alt="fragment.value"
+                    class="h-4 w-4 rounded-full object-cover"
+                    loading="lazy"
+                    referrerpolicy="no-referrer"
+                  />
+                  <span
+                    v-else
+                    class="flex h-4 w-4 items-center justify-center rounded-full bg-[#5865f2] text-[10px] font-bold text-white"
+                  >
+                    {{ mentionInitial(fragment) }}
+                  </span>
+                  <span>{{ fragment.value }}</span>
+                </span>
+              </template>
+            </p>
+            <MessageAttachments :attachments="msg.attachments" />
           </div>
         </div>
 

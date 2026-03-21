@@ -21,6 +21,7 @@ var guildChannelsPath = regexp.MustCompile(`^/api/v[0-9]+/guilds/([0-9]+)/channe
 var guildPath = regexp.MustCompile(`^/api/v[0-9]+/guilds/([0-9]+)$`)
 var guildProfilePath = regexp.MustCompile(`^/api/v[0-9]+/guilds/([0-9]+)/profile$`)
 var userGuildsPath = regexp.MustCompile(`^/api/v[0-9]+/users/@me/guilds$`)
+var userMePath = regexp.MustCompile(`^/api/v[0-9]+/users/@me$`)
 var channelPath = regexp.MustCompile(`^/api/v[0-9]+/channels/([0-9]+)$`)
 
 type Service struct {
@@ -55,6 +56,11 @@ func (s *Service) IngestRESTResponse(ctx context.Context, requestURL string, res
 	if parseUserGuildsURL(requestURL) {
 		count, err := s.IngestRESTGuildList(ctx, responseBody, observedAt)
 		return "user_guilds", count, err
+	}
+
+	if parseUserMeURL(requestURL) {
+		count, err := s.IngestRESTCurrentUser(ctx, responseBody, observedAt)
+		return "current_user", count, err
 	}
 
 	if _, ok := parseChannelURL(requestURL); ok {
@@ -196,6 +202,25 @@ func (s *Service) IngestRESTGuildList(ctx context.Context, responseBody []byte, 
 	return count, nil
 }
 
+func (s *Service) IngestRESTCurrentUser(ctx context.Context, responseBody []byte, observedAt time.Time) (int, error) {
+	var user discord.User
+	ok, err := decodeNonNullJSON(responseBody, &user, "decode current user")
+	if err != nil {
+		return 0, err
+	}
+	if !ok || user.ID == "" {
+		return 0, nil
+	}
+
+	if err := s.withArchiveTx(ctx, observedAt, "current user transaction", func(queries *db.Queries, observedAtText string) error {
+		return s.upsertSelfUserTx(ctx, queries, user, observedAtText)
+	}); err != nil {
+		return 0, err
+	}
+
+	return 1, nil
+}
+
 func applyEffectiveGuildFields(guild *discord.Guild, fallbackID string) {
 	guild.ID = firstNonEmpty(guild.EffectiveID(), fallbackID)
 	guild.Name = guild.EffectiveName()
@@ -222,6 +247,12 @@ func (s *Service) IngestGatewayPayload(ctx context.Context, payload []byte, obse
 
 	count := 0
 	err = s.withArchiveTx(ctx, observedAt, "gateway transaction", func(queries *db.Queries, observedAtText string) error {
+		if ready.User.ID != "" {
+			if err := s.upsertSelfUserTx(ctx, queries, ready.User, observedAtText); err != nil {
+				return err
+			}
+		}
+
 		for _, guild := range ready.Guilds {
 			if err := s.upsertReadyGuildTx(ctx, queries, guild, observedAtText); err != nil {
 				return err
@@ -230,6 +261,16 @@ func (s *Service) IngestGatewayPayload(ctx context.Context, payload []byte, obse
 			if err := s.upsertReadyChannelsTx(ctx, queries, guild, observedAtText); err != nil {
 				return err
 			}
+		}
+
+		for _, channel := range ready.PrivateChannels {
+			if channel.ID == "" {
+				continue
+			}
+			if err := s.upsertChannelTx(ctx, queries, channel, observedAtText); err != nil {
+				return err
+			}
+			count++
 		}
 		return nil
 	})
@@ -350,6 +391,10 @@ func (s *Service) upsertMessageContextTx(ctx context.Context, queries *db.Querie
 }
 
 func (s *Service) upsertMessageAuthorTx(ctx context.Context, queries *db.Queries, author discord.User, observedAtText string) error {
+	if author.ID == "" {
+		return nil
+	}
+
 	avatarURL := discord.UserAvatarURL(author.ID, author.Avatar)
 	if err := queries.UpsertUser(ctx, db.UpsertUserParams{
 		ID:         author.ID,
@@ -371,6 +416,22 @@ func (s *Service) upsertMessageAuthorTx(ctx context.Context, queries *db.Queries
 	}); err != nil {
 		return fmt.Errorf("upsert user avatar: %w", err)
 	}
+	return nil
+}
+
+func (s *Service) upsertSelfUserTx(ctx context.Context, queries *db.Queries, user discord.User, observedAtText string) error {
+	if err := s.upsertMessageAuthorTx(ctx, queries, user, observedAtText); err != nil {
+		return err
+	}
+
+	if err := queries.UpsertArchiveMeta(ctx, db.UpsertArchiveMetaParams{
+		Key:       "self_user_id",
+		Value:     user.ID,
+		UpdatedAt: observedAtText,
+	}); err != nil {
+		return fmt.Errorf("upsert self user meta: %w", err)
+	}
+
 	return nil
 }
 
@@ -478,6 +539,58 @@ func (s *Service) upsertChannelTx(ctx context.Context, queries *db.Queries, chan
 	}); err != nil {
 		return fmt.Errorf("upsert channel: %w", err)
 	}
+	if err := s.replaceChannelRecipientsTx(ctx, queries, channel, observedAtText); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Service) replaceChannelRecipientsTx(ctx context.Context, queries *db.Queries, channel discord.Channel, observedAtText string) error {
+	if len(channel.Recipients) == 0 {
+		if err := queries.DeleteChannelRecipients(ctx, channel.ID); err != nil {
+			return fmt.Errorf("delete channel recipients: %w", err)
+		}
+		return nil
+	}
+
+	userIDs := make([]string, 0, len(channel.Recipients))
+	seen := make(map[string]struct{}, len(channel.Recipients))
+	for _, recipient := range channel.Recipients {
+		if recipient.ID == "" {
+			continue
+		}
+		if _, ok := seen[recipient.ID]; ok {
+			continue
+		}
+		seen[recipient.ID] = struct{}{}
+		userIDs = append(userIDs, recipient.ID)
+
+		if err := s.upsertMessageAuthorTx(ctx, queries, recipient, observedAtText); err != nil {
+			return err
+		}
+		if err := queries.UpsertChannelRecipient(ctx, db.UpsertChannelRecipientParams{
+			ChannelID:  channel.ID,
+			UserID:     recipient.ID,
+			LastSeenAt: nullString(observedAtText),
+		}); err != nil {
+			return fmt.Errorf("upsert channel recipient: %w", err)
+		}
+	}
+
+	if len(userIDs) == 0 {
+		if err := queries.DeleteChannelRecipients(ctx, channel.ID); err != nil {
+			return fmt.Errorf("delete channel recipients: %w", err)
+		}
+		return nil
+	}
+
+	if err := queries.DeleteOtherChannelRecipients(ctx, db.DeleteOtherChannelRecipientsParams{
+		ChannelID: channel.ID,
+		UserIds:   userIDs,
+	}); err != nil {
+		return fmt.Errorf("delete stale channel recipients: %w", err)
+	}
+
 	return nil
 }
 
@@ -530,6 +643,14 @@ func parseUserGuildsURL(requestURL string) bool {
 		return false
 	}
 	return userGuildsPath.MatchString(parsed.Path)
+}
+
+func parseUserMeURL(requestURL string) bool {
+	parsed, ok := parseDiscordURL(requestURL)
+	if !ok {
+		return false
+	}
+	return userMePath.MatchString(parsed.Path)
 }
 
 func parseDiscordPathParam(requestURL string, pattern *regexp.Regexp) (string, bool) {

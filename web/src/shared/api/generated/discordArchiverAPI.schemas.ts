@@ -161,6 +161,8 @@ export interface MessageSummary {
   id: string;
   /** When the archiver last observed the message. */
   last_seen_at: string;
+  /** Resolved users mentioned in the message content, in appearance order. */
+  mentions?: AuthorSummary[];
 }
 
 export interface SearchMessageResult {
@@ -254,4 +256,3 @@ cursor_created_at?: string;
  */
 cursor_id?: string;
 };
-

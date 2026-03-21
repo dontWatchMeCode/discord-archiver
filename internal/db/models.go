@@ -8,6 +8,12 @@ import (
 	"database/sql"
 )
 
+type ArchiveMetum struct {
+	Key       string `json:"key"`
+	Value     string `json:"value"`
+	UpdatedAt string `json:"updated_at"`
+}
+
 type Attachment struct {
 	ID                  string         `json:"id"`
 	MessageID           string         `json:"message_id"`
@@ -29,6 +35,12 @@ type Channel struct {
 	Type      sql.NullInt64  `json:"type"`
 	Topic     sql.NullString `json:"topic"`
 	UpdatedAt string         `json:"updated_at"`
+}
+
+type ChannelRecipient struct {
+	ChannelID  string         `json:"channel_id"`
+	UserID     string         `json:"user_id"`
+	LastSeenAt sql.NullString `json:"last_seen_at"`
 }
 
 type Guild struct {

@@ -92,3 +92,19 @@ CREATE TABLE IF NOT EXISTS user_avatars (
 
 CREATE INDEX IF NOT EXISTS idx_user_avatars_user
 ON user_avatars(user_id);
+
+CREATE TABLE IF NOT EXISTS channel_recipients (
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    last_seen_at TEXT,
+    PRIMARY KEY (channel_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_channel_recipients_channel
+ON channel_recipients(channel_id);
+
+CREATE TABLE IF NOT EXISTS archive_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);

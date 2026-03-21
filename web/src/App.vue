@@ -13,6 +13,8 @@ const {
   error,
   ensureArchiveData,
   channelsForGuild,
+  channelDisplayIconUrl,
+  channelDisplayName,
   getGuildById,
 } = useArchiveData()
 
@@ -143,7 +145,12 @@ watch(currentGuildId, (guildId) => {
             </button>
             <a href="/api/docs" target="_blank" class="guild-rail-button is-utility" title="API Docs">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" class="h-5 w-5 stroke-current">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.25v11.5m5.75-5.75H6.25" />
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="2"
+                  d="M16 3.75H8A2.25 2.25 0 005.75 6v12A2.25 2.25 0 008 20.25h8A2.25 2.25 0 0018.25 18V6A2.25 2.25 0 0016 3.75zM8.75 8.25h6.5m-6.5 3.5h6.5m-6.5 3.5h4"
+                />
               </svg>
             </a>
           </div>
@@ -153,14 +160,11 @@ watch(currentGuildId, (guildId) => {
           <aside class="hidden min-h-0 w-[280px] shrink-0 overflow-hidden border-r border-white/5 bg-[#2b2d31] lg:flex lg:flex-col">
             <div class="sticky top-0 z-20 shrink-0 border-b border-white/5 bg-[#2b2d31] px-4 py-4 shadow-[0_1px_0_rgba(255,255,255,0.03)]">
               <p class="text-[11px] font-semibold uppercase tracking-[0.28em] text-[#949ba4]">Workspace</p>
-              <div class="mt-2 flex items-center justify-between gap-3">
+              <div class="mt-2">
                 <div>
                   <h1 class="text-base font-semibold text-white">{{ currentGuild?.name ?? 'Archive' }}</h1>
                   <p class="text-sm text-[#949ba4]">{{ currentChannels.length }} archived channels</p>
                 </div>
-                <button class="rounded-xl bg-white/5 px-3 py-2 text-xs font-medium text-[#f2f3f5] transition hover:bg-white/10" @click="openSearch">
-                  Search
-                </button>
               </div>
             </div>
 
@@ -178,8 +182,16 @@ watch(currentGuildId, (guildId) => {
                   :class="{ 'is-active': currentChannelId === channel.id && !isSearchRoute }"
                   @click="openChannel(channel.id)"
                 >
-                  <span class="text-lg text-[#949ba4]">#</span>
-                  <span class="truncate">{{ channel.name ?? channel.id }}</span>
+                  <img
+                    v-if="channelDisplayIconUrl(channel)"
+                    :src="channelDisplayIconUrl(channel)"
+                    :alt="channelDisplayName(channel)"
+                    class="h-5 w-5 rounded-full object-cover"
+                    loading="lazy"
+                    referrerpolicy="no-referrer"
+                  />
+                  <span v-else class="text-lg text-[#949ba4]">{{ channel.guild_id ? '#' : '@' }}</span>
+                  <span class="truncate">{{ channelDisplayName(channel) }}</span>
                 </button>
 
                 <div v-if="!currentChannels.length" class="mx-2 mt-2 rounded-2xl border border-white/5 bg-black/10 px-4 py-5 text-sm text-[#949ba4]">
@@ -229,8 +241,16 @@ watch(currentGuildId, (guildId) => {
               :class="{ 'is-active': currentChannelId === channel.id && !isSearchRoute }"
               @click="openChannel(channel.id)"
             >
-              <span class="text-lg text-[#949ba4]">#</span>
-              <span class="truncate">{{ channel.name ?? channel.id }}</span>
+              <img
+                v-if="channelDisplayIconUrl(channel)"
+                :src="channelDisplayIconUrl(channel)"
+                :alt="channelDisplayName(channel)"
+                class="h-5 w-5 rounded-full object-cover"
+                loading="lazy"
+                referrerpolicy="no-referrer"
+              />
+              <span v-else class="text-lg text-[#949ba4]">{{ channel.guild_id ? '#' : '@' }}</span>
+              <span class="truncate">{{ channelDisplayName(channel) }}</span>
             </button>
           </div>
         </div>
