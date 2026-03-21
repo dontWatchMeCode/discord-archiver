@@ -41,10 +41,10 @@ type statsResponse struct {
 }
 
 type guildSummary struct {
-	ID        string  `json:"id"`
-	Name      *string `json:"name,omitempty"`
-	IconURL   *string `json:"icon_url,omitempty"`
-	UpdatedAt string  `json:"updated_at"`
+	ID        string  `json:"id" doc:"Discord guild ID." example:"guild-1"`
+	Name      *string `json:"name,omitempty" doc:"Guild display name." example:"Guild One"`
+	IconURL   *string `json:"icon_url,omitempty" doc:"Resolved guild icon URL when one is known." example:"https://cdn.example/guild.png"`
+	UpdatedAt string  `json:"updated_at" doc:"Last archive update time for the guild record." example:"2026-03-21T10:00:00Z"`
 }
 
 type listGuildsResponse struct {
@@ -52,16 +52,16 @@ type listGuildsResponse struct {
 }
 
 type listChannelsInput struct {
-	GuildID string `query:"guild_id" doc:"Optional guild ID used to filter channels."`
+	GuildID string `query:"guild_id" doc:"Optional guild ID used to filter channels." example:"guild-1"`
 }
 
 type channelSummary struct {
-	ID        string  `json:"id"`
-	GuildID   *string `json:"guild_id,omitempty"`
-	Name      *string `json:"name,omitempty"`
-	Type      *int64  `json:"type,omitempty"`
-	Topic     *string `json:"topic,omitempty"`
-	UpdatedAt string  `json:"updated_at"`
+	ID        string  `json:"id" doc:"Discord channel ID." example:"channel-1"`
+	GuildID   *string `json:"guild_id,omitempty" doc:"Guild that owns the channel when applicable." example:"guild-1"`
+	Name      *string `json:"name,omitempty" doc:"Channel name." example:"general"`
+	Type      *int64  `json:"type,omitempty" doc:"Discord channel type integer." example:"0"`
+	Topic     *string `json:"topic,omitempty" doc:"Stored channel topic." example:"Announcements"`
+	UpdatedAt string  `json:"updated_at" doc:"Last archive update time for the channel record." example:"2026-03-21T10:05:00Z"`
 }
 
 type listChannelsResponse struct {
@@ -69,90 +69,90 @@ type listChannelsResponse struct {
 }
 
 type listMessagesInput struct {
-	ChannelID       string `path:"channel_id" doc:"Discord channel ID."`
-	Limit           int    `query:"limit" doc:"Maximum number of messages to return. Defaults to 50 and caps at 200."`
-	CursorCreatedAt string `query:"cursor_created_at" doc:"Timestamp cursor for pagination. Get from next_cursor_created_at of previous response."`
-	CursorID        string `query:"cursor_id" doc:"Message ID cursor for pagination. Get from next_cursor_id of previous response."`
+	ChannelID       string `path:"channel_id" doc:"Discord channel ID." example:"channel-1"`
+	Limit           int    `query:"limit" doc:"Maximum number of messages to return. Defaults to 50 and caps at 200." example:"50"`
+	CursorCreatedAt string `query:"cursor_created_at" doc:"Timestamp cursor for pagination. Get from next_cursor_created_at of previous response." example:"2026-03-21T10:11:00Z"`
+	CursorID        string `query:"cursor_id" doc:"Message ID cursor for pagination. Get from next_cursor_id of previous response." example:"message-2"`
 }
 
 type getMessageInput struct {
-	MessageID string `path:"message_id" doc:"Discord message ID."`
+	MessageID string `path:"message_id" doc:"Discord message ID." example:"message-2"`
 }
 
 type searchMessagesInput struct {
-	Query           string `query:"query" doc:"Case-insensitive substring to match against the latest stored message content."`
-	GuildID         string `query:"guild_id" doc:"Optional guild ID used to filter search results."`
-	ChannelID       string `query:"channel_id" doc:"Optional channel ID used to filter search results."`
-	CreatedAfter    string `query:"created_after" doc:"Optional inclusive lower bound for message creation time."`
-	CreatedBefore   string `query:"created_before" doc:"Optional inclusive upper bound for message creation time."`
-	Limit           int    `query:"limit" doc:"Maximum number of search results to return. Defaults to 50 and caps at 200."`
-	CursorCreatedAt string `query:"cursor_created_at" doc:"Timestamp cursor for pagination. Get from next_cursor_created_at of previous response."`
-	CursorID        string `query:"cursor_id" doc:"Message ID cursor for pagination. Get from next_cursor_id of previous response."`
+	Query           string `query:"query" doc:"Case-insensitive substring to match against the latest stored message content." example:"archive"`
+	GuildID         string `query:"guild_id" doc:"Optional guild ID used to filter search results." example:"guild-1"`
+	ChannelID       string `query:"channel_id" doc:"Optional channel ID used to filter search results." example:"channel-1"`
+	CreatedAfter    string `query:"created_after" doc:"Optional inclusive lower bound for message creation time." example:"2026-03-21T10:11:00Z"`
+	CreatedBefore   string `query:"created_before" doc:"Optional inclusive upper bound for message creation time." example:"2026-03-21T10:12:00Z"`
+	Limit           int    `query:"limit" doc:"Maximum number of search results to return. Defaults to 50 and caps at 200." example:"50"`
+	CursorCreatedAt string `query:"cursor_created_at" doc:"Timestamp cursor for pagination. Get from next_cursor_created_at of previous response." example:"2026-03-21T10:11:00Z"`
+	CursorID        string `query:"cursor_id" doc:"Message ID cursor for pagination. Get from next_cursor_id of previous response." example:"message-2"`
 }
 
 type authorSummary struct {
-	ID         string  `json:"id"`
-	Username   *string `json:"username,omitempty"`
-	GlobalName *string `json:"global_name,omitempty"`
-	AvatarURL  *string `json:"avatar_url,omitempty"`
-	IsBot      bool    `json:"is_bot"`
+	ID         string  `json:"id" doc:"Discord user ID." example:"user-1"`
+	Username   *string `json:"username,omitempty" doc:"Username stored for the author." example:"archiver"`
+	GlobalName *string `json:"global_name,omitempty" doc:"Global display name stored for the author." example:"Archiver"`
+	AvatarURL  *string `json:"avatar_url,omitempty" doc:"Resolved avatar URL when one is known." example:"https://cdn.example/avatar.png"`
+	IsBot      bool    `json:"is_bot" doc:"Whether the author is a bot account." example:"false"`
 }
 
 type attachmentSummary struct {
-	ID                  string  `json:"id"`
-	URL                 string  `json:"url"`
-	CanonicalURL        string  `json:"canonical_url"`
-	ProxyURL            *string `json:"proxy_url,omitempty"`
-	Filename            *string `json:"filename,omitempty"`
-	ContentType         *string `json:"content_type,omitempty"`
-	SHA256              *string `json:"sha256,omitempty"`
-	DownloadedAt        *string `json:"downloaded_at,omitempty"`
-	DownloadAttemptedAt *string `json:"download_attempted_at,omitempty"`
-	LocalPath           *string `json:"local_path,omitempty" doc:"Relative path within the configured media directory for the archived blob, if downloaded."`
+	ID                  string  `json:"id" doc:"Discord attachment ID." example:"attach-1"`
+	URL                 string  `json:"url" doc:"Original attachment URL captured from Discord." example:"https://cdn.example/attach.png"`
+	CanonicalURL        string  `json:"canonical_url" doc:"Canonicalized attachment URL used for deduplication." example:"https://cdn.example/attach.png"`
+	ProxyURL            *string `json:"proxy_url,omitempty" doc:"Discord proxy URL when one was recorded." example:"https://media.example/attach.png"`
+	Filename            *string `json:"filename,omitempty" doc:"Attachment filename." example:"attach.png"`
+	ContentType         *string `json:"content_type,omitempty" doc:"Attachment media type." example:"image/png"`
+	SHA256              *string `json:"sha256,omitempty" doc:"SHA-256 for the downloaded blob when available." example:"abc123"`
+	DownloadedAt        *string `json:"downloaded_at,omitempty" doc:"Timestamp when the archived blob was downloaded." example:"2026-03-21T10:12:00Z"`
+	DownloadAttemptedAt *string `json:"download_attempted_at,omitempty" doc:"Timestamp of the most recent download attempt." example:"2026-03-21T10:11:30Z"`
+	LocalPath           *string `json:"local_path,omitempty" doc:"Relative path within the configured media directory for the archived blob, if downloaded." example:"sha256/ab/abc123"`
 }
 
 type messageSummary struct {
-	ID              string              `json:"id"`
-	ChannelID       string              `json:"channel_id"`
-	GuildID         *string             `json:"guild_id,omitempty"`
-	AuthorID        *string             `json:"author_id,omitempty"`
+	ID              string              `json:"id" doc:"Discord message ID." example:"message-2"`
+	ChannelID       string              `json:"channel_id" doc:"Channel that contains the message." example:"channel-1"`
+	GuildID         *string             `json:"guild_id,omitempty" doc:"Guild that contains the message when applicable." example:"guild-1"`
+	AuthorID        *string             `json:"author_id,omitempty" doc:"Author ID captured on the message." example:"user-1"`
 	Author          *authorSummary      `json:"author,omitempty" doc:"Author data when author_id is present and user exists."`
 	Attachments     []attachmentSummary `json:"attachments" doc:"List of attachments for this message."`
-	CreatedAt       string              `json:"created_at"`
-	FirstSeenAt     string              `json:"first_seen_at"`
-	LastSeenAt      string              `json:"last_seen_at"`
-	DeletedAt       *string             `json:"deleted_at,omitempty"`
-	Content         string              `json:"content"`
-	EditedTimestamp *string             `json:"edited_timestamp,omitempty"`
+	CreatedAt       string              `json:"created_at" doc:"Message creation timestamp." example:"2026-03-21T10:11:00Z"`
+	FirstSeenAt     string              `json:"first_seen_at" doc:"When the archiver first observed the message." example:"2026-03-21T10:11:00Z"`
+	LastSeenAt      string              `json:"last_seen_at" doc:"When the archiver last observed the message." example:"2026-03-21T10:11:30Z"`
+	DeletedAt       *string             `json:"deleted_at,omitempty" doc:"Deletion timestamp when the message has been marked deleted." example:"2026-03-21T10:15:00Z"`
+	Content         string              `json:"content" doc:"Latest stored message content." example:"archive keyword"`
+	EditedTimestamp *string             `json:"edited_timestamp,omitempty" doc:"Discord edited timestamp from the latest stored message version." example:"2026-03-21T10:11:30Z"`
 }
 
 type listMessagesResponse struct {
 	Body struct {
-		Messages            []messageSummary `json:"messages"`
-		NextCursorCreatedAt *string          `json:"next_cursor_created_at,omitempty" doc:"Cursor timestamp for the next page. Omitted if no more results."`
-		NextCursorID        *string          `json:"next_cursor_id,omitempty" doc:"Cursor message ID for the next page. Omitted if no more results."`
+		Messages            []messageSummary `json:"messages" doc:"Page of message summaries in reverse chronological order."`
+		NextCursorCreatedAt *string          `json:"next_cursor_created_at,omitempty" doc:"Cursor timestamp for the next page. Omitted if no more results." example:"2026-03-21T10:11:00Z"`
+		NextCursorID        *string          `json:"next_cursor_id,omitempty" doc:"Cursor message ID for the next page. Omitted if no more results." example:"message-2"`
 	} `json:"body"`
 }
 
 type messageDetailResponse struct {
 	Body struct {
-		Message messageSummary `json:"message"`
-		Channel channelSummary `json:"channel"`
+		Message messageSummary `json:"message" doc:"Requested message with latest content, author, and attachments."`
+		Channel channelSummary `json:"channel" doc:"Channel that contains the requested message."`
 		Guild   *guildSummary  `json:"guild,omitempty" doc:"Guild context for the message when the channel belongs to a guild."`
 	} `json:"body"`
 }
 
 type searchMessageResult struct {
-	Message messageSummary `json:"message"`
-	Channel channelSummary `json:"channel"`
+	Message messageSummary `json:"message" doc:"Matching message."`
+	Channel channelSummary `json:"channel" doc:"Channel that contains the matching message."`
 	Guild   *guildSummary  `json:"guild,omitempty" doc:"Guild context for the message when the channel belongs to a guild."`
 }
 
 type searchMessagesResponse struct {
 	Body struct {
-		Results             []searchMessageResult `json:"results"`
-		NextCursorCreatedAt *string               `json:"next_cursor_created_at,omitempty" doc:"Cursor timestamp for the next page. Omitted if no more results."`
-		NextCursorID        *string               `json:"next_cursor_id,omitempty" doc:"Cursor message ID for the next page. Omitted if no more results."`
+		Results             []searchMessageResult `json:"results" doc:"Page of matching messages in reverse chronological order."`
+		NextCursorCreatedAt *string               `json:"next_cursor_created_at,omitempty" doc:"Cursor timestamp for the next page. Omitted if no more results." example:"2026-03-21T10:11:00Z"`
+		NextCursorID        *string               `json:"next_cursor_id,omitempty" doc:"Cursor message ID for the next page. Omitted if no more results." example:"message-2"`
 	} `json:"body"`
 }
 
@@ -195,6 +195,7 @@ func NewHandler(logger *slog.Logger, store *archive.Archive) http.Handler {
 		Method:      http.MethodGet,
 		Path:        "/guilds",
 		Summary:     "List archived guilds",
+		Description: "Returns guild navigation data sourced from the archive database.",
 		Tags:        []string{"Guilds"},
 	}, service.listGuilds)
 
@@ -203,6 +204,7 @@ func NewHandler(logger *slog.Logger, store *archive.Archive) http.Handler {
 		Method:      http.MethodGet,
 		Path:        "/channels",
 		Summary:     "List archived channels",
+		Description: "Returns archived channels, optionally filtered to a single guild.",
 		Tags:        []string{"Channels"},
 	}, service.listChannels)
 
@@ -211,6 +213,7 @@ func NewHandler(logger *slog.Logger, store *archive.Archive) http.Handler {
 		Method:      http.MethodGet,
 		Path:        "/channels/{channel_id}/messages",
 		Summary:     "List latest message snapshots for a channel",
+		Description: "Returns paginated message history using the latest stored version for each message.",
 		Tags:        []string{"Messages"},
 	}, service.listMessages)
 
@@ -219,6 +222,7 @@ func NewHandler(logger *slog.Logger, store *archive.Archive) http.Handler {
 		Method:      http.MethodGet,
 		Path:        "/messages/search",
 		Summary:     "Search latest message content across the archive",
+		Description: "Searches the latest stored content for each archived message with optional guild, channel, date, and cursor filters.",
 		Errors:      []int{http.StatusBadRequest},
 		Tags:        []string{"Messages"},
 	}, service.searchMessages)
@@ -228,6 +232,7 @@ func NewHandler(logger *slog.Logger, store *archive.Archive) http.Handler {
 		Method:      http.MethodGet,
 		Path:        "/messages/{message_id}",
 		Summary:     "Get a single message with context",
+		Description: "Returns one message with its latest content snapshot, attachments, author, channel, and guild context.",
 		Errors:      []int{http.StatusNotFound},
 		Tags:        []string{"Messages"},
 	}, service.getMessage)

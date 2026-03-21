@@ -3,10 +3,10 @@
   "sessionId": "7af85d21-4398-4f39-b34e-0b86456ae7ae",
   "status": "running",
   "startedAt": "2026-03-21T16:37:54.142Z",
-  "updatedAt": "2026-03-21T16:54:13.244Z",
-  "currentIteration": 2,
+  "updatedAt": "2026-03-21T16:54:14.340Z",
+  "currentIteration": 3,
   "maxIterations": 10,
-  "tasksCompleted": 2,
+  "tasksCompleted": 3,
   "isPaused": false,
   "agentPlugin": "opencode",
   "model": "openai/gpt-5.4",
@@ -35,10 +35,22 @@
       "durationMs": 410949,
       "startedAt": "2026-03-21T16:41:14.558Z",
       "endedAt": "2026-03-21T16:48:05.507Z"
+    },
+    {
+      "iteration": 3,
+      "status": "completed",
+      "taskId": "US-006",
+      "taskTitle": "Expose global message search endpoint",
+      "taskCompleted": true,
+      "durationMs": 366648,
+      "startedAt": "2026-03-21T16:48:06.594Z",
+      "endedAt": "2026-03-21T16:54:13.242Z"
     }
   ],
   "skippedTaskIds": [],
   "cwd": "/home/me/Projects/discord-archiver",
-  "activeTaskIds": [],
+  "activeTaskIds": [
+    "US-008"
+  ],
   "subagentPanelVisible": false
 }

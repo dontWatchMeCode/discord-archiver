@@ -270,6 +270,12 @@ func TestArchiveAPIDocs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read openapi body: %v", err)
 	}
+
+	var spec map[string]any
+	if err := json.Unmarshal(openAPIBody, &spec); err != nil {
+		t.Fatalf("decode openapi body: %v", err)
+	}
+
 	text := string(openAPIBody)
 	for _, needle := range []string{
 		"/guilds",
@@ -302,6 +308,101 @@ func TestArchiveAPIDocs(t *testing.T) {
 		if !strings.Contains(text, needle) {
 			t.Fatalf("expected openapi document to contain %q", needle)
 		}
+	}
+
+	paths := mustMap(t, spec, "paths")
+	assertOperationHasParamExample(t, paths, "/channels/{channel_id}/messages", "get", "channel_id", "channel-1")
+	assertOperationHasParamExample(t, paths, "/channels/{channel_id}/messages", "get", "cursor_id", "message-2")
+	assertOperationHasParamExample(t, paths, "/messages/search", "get", "query", "archive")
+	assertOperationHasParamExample(t, paths, "/messages/search", "get", "created_after", "2026-03-21T10:11:00Z")
+	assertOperationHasParamExample(t, paths, "/messages/{message_id}", "get", "message_id", "message-2")
+
+	components := mustMap(t, spec, "components")
+	schemas := mustMap(t, components, "schemas")
+	assertSchemaPropertyExample(t, schemas, "MessageSummary", "content", "archive keyword")
+	assertSchemaPropertyExample(t, schemas, "MessageSummary", "channel_id", "channel-1")
+	assertSchemaPropertyExample(t, schemas, "AttachmentSummary", "local_path", "sha256/ab/abc123")
+	assertSchemaPropertyExample(t, schemas, "AuthorSummary", "avatar_url", "https://cdn.example/avatar.png")
+}
+
+func mustMap(t *testing.T, value map[string]any, key string) map[string]any {
+	t.Helper()
+
+	raw, ok := value[key]
+	if !ok {
+		t.Fatalf("expected key %q", key)
+	}
+
+	out, ok := raw.(map[string]any)
+	if !ok {
+		t.Fatalf("expected %q to be an object", key)
+	}
+
+	return out
+}
+
+func assertOperationHasParamExample(t *testing.T, paths map[string]any, path string, method string, paramName string, want any) {
+	t.Helper()
+
+	pathItem, ok := paths[path].(map[string]any)
+	if !ok {
+		t.Fatalf("expected path %q", path)
+	}
+	operation, ok := pathItem[method].(map[string]any)
+	if !ok {
+		t.Fatalf("expected method %q on path %q", method, path)
+	}
+	params, ok := operation["parameters"].([]any)
+	if !ok {
+		t.Fatalf("expected parameters for %s %s", method, path)
+	}
+
+	for _, param := range params {
+		paramMap, ok := param.(map[string]any)
+		if !ok {
+			continue
+		}
+		if paramMap["name"] != paramName {
+			continue
+		}
+		schema, ok := paramMap["schema"].(map[string]any)
+		if !ok {
+			t.Fatalf("expected schema for parameter %q", paramName)
+		}
+		examples, ok := schema["examples"].([]any)
+		if !ok || len(examples) == 0 {
+			t.Fatalf("expected examples for parameter %q", paramName)
+		}
+		if examples[0] != want {
+			t.Fatalf("expected parameter %q example %v, got %v", paramName, want, examples[0])
+		}
+		return
+	}
+
+	t.Fatalf("expected parameter %q on %s %s", paramName, method, path)
+}
+
+func assertSchemaPropertyExample(t *testing.T, schemas map[string]any, schemaName string, propertyName string, want any) {
+	t.Helper()
+
+	schema, ok := schemas[schemaName].(map[string]any)
+	if !ok {
+		t.Fatalf("expected schema %q", schemaName)
+	}
+	properties, ok := schema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected properties on schema %q", schemaName)
+	}
+	property, ok := properties[propertyName].(map[string]any)
+	if !ok {
+		t.Fatalf("expected property %q on schema %q", propertyName, schemaName)
+	}
+	examples, ok := property["examples"].([]any)
+	if !ok || len(examples) == 0 {
+		t.Fatalf("expected examples for %s.%s", schemaName, propertyName)
+	}
+	if examples[0] != want {
+		t.Fatalf("expected %s.%s example %v, got %v", schemaName, propertyName, want, examples[0])
 	}
 }
 

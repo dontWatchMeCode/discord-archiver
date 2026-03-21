@@ -10,6 +10,7 @@ after each iteration and it's included in prompts for context.
 - API response enrichment pattern: query primary rows first, bulk-load related records by collected IDs, build maps keyed by ID, then hydrate nested response fields so clients do not need extra joins.
 - Huma OpenAPI error-doc pattern: when a handler can return a known non-200 status such as 404, declare it in `huma.Operation.Errors` so `/openapi.json` documents the response instead of only relying on runtime error returns.
 - Cursor pagination pattern: fetch `limit + 1` rows ordered by `created_at DESC, id DESC`, trim to `limit`, and emit the last returned row's `created_at` and `id` as the next cursor so list and search endpoints share stable pagination semantics.
+- Huma schema example pattern: use struct-tag `example:"..."` values on input/response fields, then verify generated `/openapi.json` against the emitted `schema.examples[0]` entries because Huma serializes examples as arrays in OpenAPI.
 
 ---
 
@@ -41,4 +42,14 @@ after each iteration and it's included in prompts for context.
   - The channel-message pagination contract reuses cleanly for global search when the SQL filter block is combined with the same `created_at` + `id` cursor predicate and `limit + 1` fetch pattern.
   - Search results can follow the existing enrichment model by hydrating message author/attachments first and then bulk-loading channel/guild context for each result set rather than issuing per-row lookups.
   - Starting the real `api` command and fetching `/docs` plus `/openapi.json` is a quick end-to-end check that the Stoplight UI renders and that documented search parameters/response schemas match the registered handler.
+---
+
+## 2026-03-21 - US-008
+- Expanded Huma documentation metadata across guild, channel, message, attachment, author, and search input/output models so the generated OpenAPI spec carries concrete field descriptions and examples that match the implemented archive API payloads.
+- Strengthened docs verification by parsing `/openapi.json` in tests, asserting parameter/schema examples for the guild, channel, message history, single-message, and search surfaces, and manually checking the live `/docs` UI plus generated spec from the running `api` command.
+- Files changed: `.ralph-tui/progress.md`, `internal/api/server.go`, `internal/api/server_test.go`
+- **Learnings:**
+  - Huma preserves field-level examples from `example` struct tags, but emits them into OpenAPI as `examples` arrays on parameter/property schemas rather than a singular `example` key.
+  - Parsing `/openapi.json` as structured JSON catches documentation regressions more reliably than plain substring checks once examples and parameter metadata matter.
+  - A lightweight real-server docs check can use a temporary archive DB, `go run ./cmd/discord-archiver api`, and simple `/docs` + `/openapi.json` fetches to validate both the UI shell and generated operation/schema content.
 ---
