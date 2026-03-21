@@ -15,11 +15,15 @@ type Querier interface {
 	GetAllSha256(ctx context.Context) ([]sql.NullString, error)
 	GetLatestMessageVersion(ctx context.Context, messageID string) (MessageVersion, error)
 	GetLatestMessagesByChannel(ctx context.Context, arg GetLatestMessagesByChannelParams) ([]GetLatestMessagesByChannelRow, error)
+	GetMessageByID(ctx context.Context, id string) (GetMessageByIDRow, error)
 	GetMessageCount(ctx context.Context) (int64, error)
 	InsertAttachment(ctx context.Context, arg InsertAttachmentParams) error
 	InsertMessageVersion(ctx context.Context, arg InsertMessageVersionParams) error
 	ListAllAttachments(ctx context.Context) ([]Attachment, error)
+	ListChannels(ctx context.Context, guildID interface{}) ([]Channel, error)
 	ListDownloadedAttachments(ctx context.Context) ([]Attachment, error)
+	ListGuilds(ctx context.Context) ([]Guild, error)
+	ListMessagesByChannelPaginated(ctx context.Context, arg ListMessagesByChannelPaginatedParams) ([]ListMessagesByChannelPaginatedRow, error)
 	ListPendingAttachments(ctx context.Context) ([]Attachment, error)
 	ListPendingGuildIcons(ctx context.Context) ([]GuildIcon, error)
 	ListPendingUserAvatars(ctx context.Context) ([]UserAvatar, error)
@@ -27,6 +31,7 @@ type Querier interface {
 	MarkGuildIconDownloaded(ctx context.Context, arg MarkGuildIconDownloadedParams) error
 	MarkMessageDeleted(ctx context.Context, arg MarkMessageDeletedParams) error
 	MarkUserAvatarDownloaded(ctx context.Context, arg MarkUserAvatarDownloadedParams) error
+	SearchMessages(ctx context.Context, arg SearchMessagesParams) ([]SearchMessagesRow, error)
 	UpsertChannel(ctx context.Context, arg UpsertChannelParams) error
 	UpsertGuild(ctx context.Context, arg UpsertGuildParams) error
 	UpsertGuildIcon(ctx context.Context, arg UpsertGuildIconParams) error

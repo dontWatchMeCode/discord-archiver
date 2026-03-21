@@ -178,6 +178,60 @@ func (q *Queries) GetLatestMessagesByChannel(ctx context.Context, arg GetLatestM
 	return items, nil
 }
 
+const getMessageByID = `-- name: GetMessageByID :one
+SELECT
+    m.id,
+    m.channel_id,
+    m.guild_id,
+    m.author_id,
+    m.created_at,
+    m.first_seen_at,
+    m.last_seen_at,
+    m.deleted_at,
+    mv.content,
+    mv.edited_timestamp
+FROM messages m
+JOIN message_versions mv ON mv.id = (
+    SELECT id
+    FROM message_versions
+    WHERE message_id = m.id
+    ORDER BY observed_at DESC, id DESC
+    LIMIT 1
+)
+WHERE m.id = ?
+`
+
+type GetMessageByIDRow struct {
+	ID              string         `json:"id"`
+	ChannelID       string         `json:"channel_id"`
+	GuildID         sql.NullString `json:"guild_id"`
+	AuthorID        sql.NullString `json:"author_id"`
+	CreatedAt       string         `json:"created_at"`
+	FirstSeenAt     string         `json:"first_seen_at"`
+	LastSeenAt      string         `json:"last_seen_at"`
+	DeletedAt       sql.NullString `json:"deleted_at"`
+	Content         string         `json:"content"`
+	EditedTimestamp sql.NullString `json:"edited_timestamp"`
+}
+
+func (q *Queries) GetMessageByID(ctx context.Context, id string) (GetMessageByIDRow, error) {
+	row := q.db.QueryRowContext(ctx, getMessageByID, id)
+	var i GetMessageByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.ChannelID,
+		&i.GuildID,
+		&i.AuthorID,
+		&i.CreatedAt,
+		&i.FirstSeenAt,
+		&i.LastSeenAt,
+		&i.DeletedAt,
+		&i.Content,
+		&i.EditedTimestamp,
+	)
+	return i, err
+}
+
 const getMessageCount = `-- name: GetMessageCount :one
 SELECT COUNT(*) AS count FROM messages
 `
@@ -292,6 +346,43 @@ func (q *Queries) ListAllAttachments(ctx context.Context) ([]Attachment, error) 
 	return items, nil
 }
 
+const listChannels = `-- name: ListChannels :many
+SELECT id, guild_id, name, type, topic, updated_at
+FROM channels
+WHERE (?1 IS NULL OR guild_id = ?1)
+ORDER BY COALESCE(name, id), id
+`
+
+func (q *Queries) ListChannels(ctx context.Context, guildID interface{}) ([]Channel, error) {
+	rows, err := q.db.QueryContext(ctx, listChannels, guildID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Channel{}
+	for rows.Next() {
+		var i Channel
+		if err := rows.Scan(
+			&i.ID,
+			&i.GuildID,
+			&i.Name,
+			&i.Type,
+			&i.Topic,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDownloadedAttachments = `-- name: ListDownloadedAttachments :many
 SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256, last_seen_at, download_attempted_at
 FROM attachments
@@ -320,6 +411,125 @@ func (q *Queries) ListDownloadedAttachments(ctx context.Context) ([]Attachment, 
 			&i.Sha256,
 			&i.LastSeenAt,
 			&i.DownloadAttemptedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGuilds = `-- name: ListGuilds :many
+SELECT id, name, icon_url, updated_at
+FROM guilds
+ORDER BY COALESCE(name, id), id
+`
+
+func (q *Queries) ListGuilds(ctx context.Context) ([]Guild, error) {
+	rows, err := q.db.QueryContext(ctx, listGuilds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Guild{}
+	for rows.Next() {
+		var i Guild
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.IconUrl,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMessagesByChannelPaginated = `-- name: ListMessagesByChannelPaginated :many
+SELECT
+    m.id,
+    m.channel_id,
+    m.guild_id,
+    m.author_id,
+    m.created_at,
+    m.first_seen_at,
+    m.last_seen_at,
+    m.deleted_at,
+    mv.content,
+    mv.edited_timestamp
+FROM messages m
+JOIN message_versions mv ON mv.id = (
+    SELECT id
+    FROM message_versions
+    WHERE message_id = m.id
+    ORDER BY observed_at DESC, id DESC
+    LIMIT 1
+)
+WHERE m.channel_id = ?
+  AND (?3 IS NULL OR m.created_at < ?3 OR (m.created_at = ?3 AND m.id < ?4))
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT ?
+`
+
+type ListMessagesByChannelPaginatedParams struct {
+	ChannelID       string         `json:"channel_id"`
+	CursorCreatedAt interface{}    `json:"cursor_created_at"`
+	CursorID        sql.NullString `json:"cursor_id"`
+	Limit           int64          `json:"limit"`
+}
+
+type ListMessagesByChannelPaginatedRow struct {
+	ID              string         `json:"id"`
+	ChannelID       string         `json:"channel_id"`
+	GuildID         sql.NullString `json:"guild_id"`
+	AuthorID        sql.NullString `json:"author_id"`
+	CreatedAt       string         `json:"created_at"`
+	FirstSeenAt     string         `json:"first_seen_at"`
+	LastSeenAt      string         `json:"last_seen_at"`
+	DeletedAt       sql.NullString `json:"deleted_at"`
+	Content         string         `json:"content"`
+	EditedTimestamp sql.NullString `json:"edited_timestamp"`
+}
+
+func (q *Queries) ListMessagesByChannelPaginated(ctx context.Context, arg ListMessagesByChannelPaginatedParams) ([]ListMessagesByChannelPaginatedRow, error) {
+	rows, err := q.db.QueryContext(ctx, listMessagesByChannelPaginated,
+		arg.ChannelID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMessagesByChannelPaginatedRow{}
+	for rows.Next() {
+		var i ListMessagesByChannelPaginatedRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChannelID,
+			&i.GuildID,
+			&i.AuthorID,
+			&i.CreatedAt,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+			&i.DeletedAt,
+			&i.Content,
+			&i.EditedTimestamp,
 		); err != nil {
 			return nil, err
 		}
@@ -518,6 +728,98 @@ type MarkUserAvatarDownloadedParams struct {
 func (q *Queries) MarkUserAvatarDownloaded(ctx context.Context, arg MarkUserAvatarDownloadedParams) error {
 	_, err := q.db.ExecContext(ctx, markUserAvatarDownloaded, arg.DownloadedAt, arg.Sha256, arg.UserID)
 	return err
+}
+
+const searchMessages = `-- name: SearchMessages :many
+SELECT
+    m.id,
+    m.channel_id,
+    m.guild_id,
+    m.author_id,
+    m.created_at,
+    m.first_seen_at,
+    m.last_seen_at,
+    m.deleted_at,
+    mv.content,
+    mv.edited_timestamp
+FROM messages m
+JOIN message_versions mv ON mv.id = (
+    SELECT id
+    FROM message_versions
+    WHERE message_id = m.id
+    ORDER BY observed_at DESC, id DESC
+    LIMIT 1
+)
+WHERE mv.content LIKE '%' || ?2 || '%'
+  AND (?3 IS NULL OR m.guild_id = ?3)
+  AND (?4 IS NULL OR m.channel_id = ?4)
+  AND (?5 IS NULL OR m.created_at >= ?5)
+  AND (?6 IS NULL OR m.created_at <= ?6)
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT ?
+`
+
+type SearchMessagesParams struct {
+	Query         sql.NullString `json:"query"`
+	GuildID       interface{}    `json:"guild_id"`
+	ChannelID     interface{}    `json:"channel_id"`
+	CreatedAfter  interface{}    `json:"created_after"`
+	CreatedBefore interface{}    `json:"created_before"`
+	Limit         int64          `json:"limit"`
+}
+
+type SearchMessagesRow struct {
+	ID              string         `json:"id"`
+	ChannelID       string         `json:"channel_id"`
+	GuildID         sql.NullString `json:"guild_id"`
+	AuthorID        sql.NullString `json:"author_id"`
+	CreatedAt       string         `json:"created_at"`
+	FirstSeenAt     string         `json:"first_seen_at"`
+	LastSeenAt      string         `json:"last_seen_at"`
+	DeletedAt       sql.NullString `json:"deleted_at"`
+	Content         string         `json:"content"`
+	EditedTimestamp sql.NullString `json:"edited_timestamp"`
+}
+
+func (q *Queries) SearchMessages(ctx context.Context, arg SearchMessagesParams) ([]SearchMessagesRow, error) {
+	rows, err := q.db.QueryContext(ctx, searchMessages,
+		arg.Query,
+		arg.GuildID,
+		arg.ChannelID,
+		arg.CreatedAfter,
+		arg.CreatedBefore,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchMessagesRow{}
+	for rows.Next() {
+		var i SearchMessagesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChannelID,
+			&i.GuildID,
+			&i.AuthorID,
+			&i.CreatedAt,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+			&i.DeletedAt,
+			&i.Content,
+			&i.EditedTimestamp,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const upsertChannel = `-- name: UpsertChannel :exec

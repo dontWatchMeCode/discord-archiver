@@ -190,75 +190,47 @@ func (s *service) stats(ctx context.Context, _ *struct{}) (*statsResponse, error
 }
 
 func (s *service) listGuilds(ctx context.Context, _ *struct{}) (*listGuildsResponse, error) {
-	rows, err := s.store.DB.QueryContext(ctx, `
-		SELECT id, name, icon_url, updated_at
-		FROM guilds
-		ORDER BY COALESCE(name, id), id
-	`)
+	guilds, err := s.store.Queries.ListGuilds(ctx)
 	if err != nil {
 		s.logger.Error("list guilds", "error", err)
 		return nil, huma.Error500InternalServerError("list archived guilds")
 	}
-	defer rows.Close()
 
-	items := make([]guildSummary, 0)
-	for rows.Next() {
-		var (
-			item    guildSummary
-			name    sql.NullString
-			iconURL sql.NullString
-		)
-		if err := rows.Scan(&item.ID, &name, &iconURL, &item.UpdatedAt); err != nil {
-			s.logger.Error("scan guild", "error", err)
-			return nil, huma.Error500InternalServerError("read archived guilds")
-		}
-		item.Name = nullableString(name)
-		item.IconURL = nullableString(iconURL)
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		s.logger.Error("iterate guilds", "error", err)
-		return nil, huma.Error500InternalServerError("read archived guilds")
+	items := make([]guildSummary, 0, len(guilds))
+	for _, g := range guilds {
+		items = append(items, guildSummary{
+			ID:        g.ID,
+			Name:      nullableString(g.Name),
+			IconURL:   nullableString(g.IconUrl),
+			UpdatedAt: g.UpdatedAt,
+		})
 	}
 
 	return &listGuildsResponse{Body: items}, nil
 }
 
 func (s *service) listChannels(ctx context.Context, input *listChannelsInput) (*listChannelsResponse, error) {
-	rows, err := s.store.DB.QueryContext(ctx, `
-		SELECT id, guild_id, name, type, topic, updated_at
-		FROM channels
-		WHERE (? = '' OR guild_id = ?)
-		ORDER BY COALESCE(name, id), id
-	`, input.GuildID, input.GuildID)
+	var guildID interface{}
+	if input.GuildID != "" {
+		guildID = input.GuildID
+	}
+
+	channels, err := s.store.Queries.ListChannels(ctx, guildID)
 	if err != nil {
 		s.logger.Error("list channels", "error", err, "guild_id", input.GuildID)
 		return nil, huma.Error500InternalServerError("list archived channels")
 	}
-	defer rows.Close()
 
-	items := make([]channelSummary, 0)
-	for rows.Next() {
-		var (
-			item    channelSummary
-			guildID sql.NullString
-			name    sql.NullString
-			typeID  sql.NullInt64
-			topic   sql.NullString
-		)
-		if err := rows.Scan(&item.ID, &guildID, &name, &typeID, &topic, &item.UpdatedAt); err != nil {
-			s.logger.Error("scan channel", "error", err)
-			return nil, huma.Error500InternalServerError("read archived channels")
-		}
-		item.GuildID = nullableString(guildID)
-		item.Name = nullableString(name)
-		item.Type = nullableInt64(typeID)
-		item.Topic = nullableString(topic)
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		s.logger.Error("iterate channels", "error", err)
-		return nil, huma.Error500InternalServerError("read archived channels")
+	items := make([]channelSummary, 0, len(channels))
+	for _, c := range channels {
+		items = append(items, channelSummary{
+			ID:        c.ID,
+			GuildID:   nullableString(c.GuildID),
+			Name:      nullableString(c.Name),
+			Type:      nullableInt64(c.Type),
+			Topic:     nullableString(c.Topic),
+			UpdatedAt: c.UpdatedAt,
+		})
 	}
 
 	return &listChannelsResponse{Body: items}, nil

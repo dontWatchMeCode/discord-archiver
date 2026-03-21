@@ -198,3 +198,89 @@ UNION
 SELECT sha256 FROM guild_icons WHERE sha256 IS NOT NULL AND sha256 != ''
 UNION
 SELECT sha256 FROM user_avatars WHERE sha256 IS NOT NULL AND sha256 != '';
+
+-- name: ListGuilds :many
+SELECT id, name, icon_url, updated_at
+FROM guilds
+ORDER BY COALESCE(name, id), id;
+
+-- name: ListChannels :many
+SELECT id, guild_id, name, type, topic, updated_at
+FROM channels
+WHERE (sqlc.narg('guild_id') IS NULL OR guild_id = sqlc.narg('guild_id'))
+ORDER BY COALESCE(name, id), id;
+
+-- name: GetMessageByID :one
+SELECT
+    m.id,
+    m.channel_id,
+    m.guild_id,
+    m.author_id,
+    m.created_at,
+    m.first_seen_at,
+    m.last_seen_at,
+    m.deleted_at,
+    mv.content,
+    mv.edited_timestamp
+FROM messages m
+JOIN message_versions mv ON mv.id = (
+    SELECT id
+    FROM message_versions
+    WHERE message_id = m.id
+    ORDER BY observed_at DESC, id DESC
+    LIMIT 1
+)
+WHERE m.id = ?;
+
+-- name: ListMessagesByChannelPaginated :many
+SELECT
+    m.id,
+    m.channel_id,
+    m.guild_id,
+    m.author_id,
+    m.created_at,
+    m.first_seen_at,
+    m.last_seen_at,
+    m.deleted_at,
+    mv.content,
+    mv.edited_timestamp
+FROM messages m
+JOIN message_versions mv ON mv.id = (
+    SELECT id
+    FROM message_versions
+    WHERE message_id = m.id
+    ORDER BY observed_at DESC, id DESC
+    LIMIT 1
+)
+WHERE m.channel_id = ?
+  AND (sqlc.narg('cursor_created_at') IS NULL OR m.created_at < sqlc.narg('cursor_created_at') OR (m.created_at = sqlc.narg('cursor_created_at') AND m.id < sqlc.narg('cursor_id')))
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT ?;
+
+-- name: SearchMessages :many
+SELECT
+    m.id,
+    m.channel_id,
+    m.guild_id,
+    m.author_id,
+    m.created_at,
+    m.first_seen_at,
+    m.last_seen_at,
+    m.deleted_at,
+    mv.content,
+    mv.edited_timestamp
+FROM messages m
+JOIN message_versions mv ON mv.id = (
+    SELECT id
+    FROM message_versions
+    WHERE message_id = m.id
+    ORDER BY observed_at DESC, id DESC
+    LIMIT 1
+)
+WHERE mv.content LIKE '%' || sqlc.arg('query') || '%'
+  AND (sqlc.narg('guild_id') IS NULL OR m.guild_id = sqlc.narg('guild_id'))
+  AND (sqlc.narg('channel_id') IS NULL OR m.channel_id = sqlc.narg('channel_id'))
+  AND (sqlc.narg('created_after') IS NULL OR m.created_at >= sqlc.narg('created_after'))
+  AND (sqlc.narg('created_before') IS NULL OR m.created_at <= sqlc.narg('created_before'))
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT ?;
