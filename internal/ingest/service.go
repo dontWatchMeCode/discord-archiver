@@ -380,7 +380,7 @@ func (s *Service) upsertMessageRecordTx(ctx context.Context, queries *db.Queries
 		ChannelID:   message.ChannelID,
 		GuildID:     nullString(message.GuildID),
 		AuthorID:    nullString(message.Author.ID),
-		CreatedAt:   createdAt.UTC().Format(time.RFC3339Nano),
+		CreatedAt:   archive.FormatTimestamp(createdAt),
 		FirstSeenAt: observedAtText,
 		LastSeenAt:  observedAtText,
 	}); err != nil {
@@ -429,7 +429,7 @@ func (s *Service) replaceMessageAttachmentsTx(ctx context.Context, queries *db.Q
 }
 
 func (s *Service) upsertGuild(ctx context.Context, guild discord.Guild, observedAt time.Time) error {
-	return s.upsertGuildTx(ctx, s.archive.Queries, guild, observedAt.UTC().Format(time.RFC3339Nano))
+	return s.upsertGuildTx(ctx, s.archive.Queries, guild, archive.FormatTimestamp(observedAt))
 }
 
 func (s *Service) upsertGuildTx(ctx context.Context, queries *db.Queries, guild discord.Guild, observedAtText string) error {
@@ -459,7 +459,7 @@ func (s *Service) upsertGuildTx(ctx context.Context, queries *db.Queries, guild 
 }
 
 func (s *Service) upsertChannel(ctx context.Context, channel discord.Channel, observedAt time.Time) error {
-	return s.upsertChannelTx(ctx, s.archive.Queries, channel, observedAt.UTC().Format(time.RFC3339Nano))
+	return s.upsertChannelTx(ctx, s.archive.Queries, channel, archive.FormatTimestamp(observedAt))
 }
 
 func (s *Service) upsertChannelTx(ctx context.Context, queries *db.Queries, channel discord.Channel, observedAtText string) error {
@@ -584,7 +584,7 @@ func (s *Service) withArchiveTx(ctx context.Context, observedAt time.Time, opNam
 		return fmt.Errorf("begin %s: %w", opName, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := run(s.archive.Queries.WithTx(tx), observedAt.UTC().Format(time.RFC3339Nano)); err != nil {
+	if err := run(s.archive.Queries.WithTx(tx), archive.FormatTimestamp(observedAt)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

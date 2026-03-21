@@ -203,6 +203,22 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected clear blank search error, got %s", badSearchBody)
 	}
 
+	badCreatedAfterResp, badCreatedAfterBody := readErrorJSON(t, server.URL+"/messages/search?query=archive&created_after=not-a-timestamp")
+	if badCreatedAfterResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid created_after, got %d", badCreatedAfterResp.StatusCode)
+	}
+	if !strings.Contains(badCreatedAfterBody, "created_after must be a valid RFC3339 timestamp") {
+		t.Fatalf("expected clear invalid created_after error, got %s", badCreatedAfterBody)
+	}
+
+	badCursorResp, badCursorBody := readErrorJSON(t, server.URL+"/messages/search?query=archive&cursor_created_at=2026-03-21T10:11:00Z")
+	if badCursorResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for partial search cursor, got %d", badCursorResp.StatusCode)
+	}
+	if !strings.Contains(badCursorBody, "cursor_created_at and cursor_id must be provided together") {
+		t.Fatalf("expected clear partial search cursor error, got %s", badCursorBody)
+	}
+
 	notFoundResp, notFoundBody := readErrorJSON(t, server.URL+"/messages/missing-message")
 	if notFoundResp.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for missing message, got %d", notFoundResp.StatusCode)
@@ -227,6 +243,14 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 	}
 	if page2Resp.NextCursorCreatedAt != nil || page2Resp.NextCursorID != nil {
 		t.Fatalf("expected no pagination cursors when no more results")
+	}
+
+	badListCursorResp, badListCursorBody := readErrorJSON(t, server.URL+"/channels/channel-1/messages?cursor_id=message-1")
+	if badListCursorResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for partial list cursor, got %d", badListCursorResp.StatusCode)
+	}
+	if !strings.Contains(badListCursorBody, "cursor_created_at and cursor_id must be provided together") {
+		t.Fatalf("expected clear partial list cursor error, got %s", badListCursorBody)
 	}
 
 	statsResp := readJSON[tStatsResponse](t, server.URL+"/stats")
@@ -256,6 +280,15 @@ func TestArchiveAPIDocs(t *testing.T) {
 	}
 	if !strings.Contains(string(docsBody), "@stoplight/elements") {
 		t.Fatalf("expected docs UI markup in /docs response")
+	}
+
+	unknownResp, err := http.Get(server.URL + "/does-not-exist")
+	if err != nil {
+		t.Fatalf("get unknown route: %v", err)
+	}
+	defer unknownResp.Body.Close()
+	if unknownResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected unknown route status 404, got %d", unknownResp.StatusCode)
 	}
 
 	openAPIResp, err := http.Get(server.URL + "/openapi.json")

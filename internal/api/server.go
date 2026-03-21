@@ -237,7 +237,13 @@ func NewHandler(logger *slog.Logger, store *archive.Archive) http.Handler {
 		Tags:        []string{"Messages"},
 	}, service.getMessage)
 
-	mux.Handle("/", http.RedirectHandler("/docs", http.StatusFound))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, "/docs", http.StatusFound)
+	})
 	return mux
 }
 
@@ -337,7 +343,10 @@ func (s *service) listChannels(ctx context.Context, input *listChannelsInput) (*
 
 func (s *service) listMessages(ctx context.Context, input *listMessagesInput) (*listMessagesResponse, error) {
 	limit := normalizeMessageLimit(input.Limit)
-	cursorCreatedAt, cursorID := paginationCursor(input.CursorCreatedAt, input.CursorID)
+	cursorCreatedAt, cursorID, err := paginationCursor(input.CursorCreatedAt, input.CursorID)
+	if err != nil {
+		return nil, err
+	}
 
 	rows, err := s.store.Queries.ListMessagesByChannelPaginated(ctx, db.ListMessagesByChannelPaginatedParams{
 		ChannelID:       input.ChannelID,
@@ -430,14 +439,29 @@ func (s *service) searchMessages(ctx context.Context, input *searchMessagesInput
 	}
 
 	limit := normalizeMessageLimit(input.Limit)
-	cursorCreatedAt, cursorID := paginationCursor(input.CursorCreatedAt, input.CursorID)
+	createdAfter, err := normalizeOptionalTimestamp(input.CreatedAfter, "created_after")
+	if err != nil {
+		return nil, err
+	}
+	createdBefore, err := normalizeOptionalTimestamp(input.CreatedBefore, "created_before")
+	if err != nil {
+		return nil, err
+	}
+	if createdAfter != nil && createdBefore != nil && *createdAfter > *createdBefore {
+		return nil, huma.Error400BadRequest("created_after must be less than or equal to created_before")
+	}
+
+	cursorCreatedAt, cursorID, err := paginationCursor(input.CursorCreatedAt, input.CursorID)
+	if err != nil {
+		return nil, err
+	}
 
 	rows, err := s.store.Queries.SearchMessages(ctx, db.SearchMessagesParams{
 		Query:           sql.NullString{String: query, Valid: true},
 		GuildID:         optionalStringParam(input.GuildID),
 		ChannelID:       optionalStringParam(input.ChannelID),
-		CreatedAfter:    optionalStringParam(input.CreatedAfter),
-		CreatedBefore:   optionalStringParam(input.CreatedBefore),
+		CreatedAfter:    optionalStringParamPtr(createdAfter),
+		CreatedBefore:   optionalStringParamPtr(createdBefore),
 		CursorCreatedAt: cursorCreatedAt,
 		CursorID:        cursorID,
 		Limit:           int64(limit + 1),
@@ -731,12 +755,36 @@ func optionalStringParam(value string) interface{} {
 	return value
 }
 
-func paginationCursor(createdAt string, id string) (interface{}, sql.NullString) {
-	// The SQL queries only use the cursor when both fields are present.
-	if createdAt == "" || id == "" {
-		return nil, sql.NullString{}
+func optionalStringParamPtr(value *string) interface{} {
+	if value == nil {
+		return nil
 	}
-	return createdAt, sql.NullString{String: id, Valid: true}
+	return *value
+}
+
+func paginationCursor(createdAt string, id string) (interface{}, sql.NullString, error) {
+	if createdAt == "" && id == "" {
+		return nil, sql.NullString{}, nil
+	}
+	if createdAt == "" || id == "" {
+		return nil, sql.NullString{}, huma.Error400BadRequest("cursor_created_at and cursor_id must be provided together")
+	}
+	normalized, err := archive.NormalizeTimestamp(createdAt)
+	if err != nil {
+		return nil, sql.NullString{}, huma.Error400BadRequest("cursor_created_at must be a valid RFC3339 timestamp")
+	}
+	return normalized, sql.NullString{String: id, Valid: true}, nil
+}
+
+func normalizeOptionalTimestamp(value string, fieldName string) (*string, error) {
+	if value == "" {
+		return nil, nil
+	}
+	normalized, err := archive.NormalizeTimestamp(value)
+	if err != nil {
+		return nil, huma.Error400BadRequest(fmt.Sprintf("%s must be a valid RFC3339 timestamp", fieldName))
+	}
+	return &normalized, nil
 }
 
 func attachmentLocalPath(sha256Hash string) string {

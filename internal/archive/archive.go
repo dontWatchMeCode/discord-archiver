@@ -30,6 +30,8 @@ func Open(ctx context.Context, path string) (*Archive, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite database: %w", err)
 	}
+	database.SetMaxOpenConns(1)
+	database.SetMaxIdleConns(1)
 
 	steps := []func() error{
 		func() error { return execPragma(ctx, database, "foreign_keys = ON", "enable foreign keys") },
@@ -38,6 +40,7 @@ func Open(ctx context.Context, path string) (*Archive, error) {
 		func() error { return migrateAttachmentsCanonicalURL(ctx, database) },
 		func() error { return migrateAttachmentsMedia(ctx, database) },
 		func() error { return migrateIconsAvatars(ctx, database) },
+		func() error { return migrateSortableTimestamps(ctx, database) },
 	}
 	for _, step := range steps {
 		if err := runOpenStep(database, step); err != nil {
@@ -151,6 +154,85 @@ func migrateIconsAvatars(ctx context.Context, database *sql.DB) error {
 			sql:  `CREATE INDEX IF NOT EXISTS idx_user_avatars_user ON user_avatars(user_id)`,
 		},
 	})
+}
+
+type timestampColumn struct {
+	table  string
+	column string
+}
+
+func migrateSortableTimestamps(ctx context.Context, database *sql.DB) error {
+	columns := []timestampColumn{
+		{table: "guilds", column: "updated_at"},
+		{table: "channels", column: "updated_at"},
+		{table: "users", column: "updated_at"},
+		{table: "messages", column: "created_at"},
+		{table: "messages", column: "first_seen_at"},
+		{table: "messages", column: "last_seen_at"},
+		{table: "messages", column: "deleted_at"},
+		{table: "message_versions", column: "observed_at"},
+		{table: "message_versions", column: "edited_timestamp"},
+		{table: "attachments", column: "downloaded_at"},
+		{table: "attachments", column: "last_seen_at"},
+		{table: "attachments", column: "download_attempted_at"},
+		{table: "guild_icons", column: "downloaded_at"},
+		{table: "guild_icons", column: "last_seen_at"},
+		{table: "guild_icons", column: "download_attempted_at"},
+		{table: "user_avatars", column: "downloaded_at"},
+		{table: "user_avatars", column: "last_seen_at"},
+		{table: "user_avatars", column: "download_attempted_at"},
+	}
+
+	for _, item := range columns {
+		if err := normalizeTimestampColumn(ctx, database, item.table, item.column); err != nil {
+			return fmt.Errorf("normalize %s.%s timestamps: %w", item.table, item.column, err)
+		}
+	}
+
+	return nil
+}
+
+func normalizeTimestampColumn(ctx context.Context, database *sql.DB, tableName string, columnName string) error {
+	rows, err := database.QueryContext(ctx, fmt.Sprintf("SELECT rowid, %s FROM %s WHERE %s IS NOT NULL AND %s != ''", columnName, tableName, columnName, columnName))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	type rowUpdate struct {
+		rowID int64
+		value string
+	}
+
+	updates := make([]rowUpdate, 0)
+	for rows.Next() {
+		var (
+			rowID int64
+			value string
+		)
+		if err := rows.Scan(&rowID, &value); err != nil {
+			return err
+		}
+
+		normalized, err := NormalizeTimestamp(value)
+		if err != nil {
+			return fmt.Errorf("parse %q: %w", value, err)
+		}
+		if normalized != value {
+			updates = append(updates, rowUpdate{rowID: rowID, value: normalized})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, update := range updates {
+		if _, err := database.ExecContext(ctx, fmt.Sprintf("UPDATE %s SET %s = ? WHERE rowid = ?", tableName, columnName), update.value, update.rowID); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 type schemaStatement struct {
