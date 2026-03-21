@@ -202,12 +202,23 @@ SELECT sha256 FROM user_avatars WHERE sha256 IS NOT NULL AND sha256 != '';
 -- name: ListGuilds :many
 SELECT id, name, icon_url, updated_at
 FROM guilds
+WHERE EXISTS (
+    SELECT 1
+    FROM channels
+    JOIN messages ON messages.channel_id = channels.id
+    WHERE channels.guild_id = guilds.id
+)
 ORDER BY COALESCE(name, id), id;
 
 -- name: ListChannels :many
 SELECT id, guild_id, name, type, topic, updated_at
 FROM channels
 WHERE (sqlc.narg('guild_id') IS NULL OR guild_id = sqlc.narg('guild_id'))
+  AND EXISTS (
+    SELECT 1
+    FROM messages
+    WHERE messages.channel_id = channels.id
+  )
 ORDER BY COALESCE(name, id), id;
 
 -- name: GetChannelByID :one
@@ -318,6 +329,16 @@ WHERE id IN (sqlc.slice('ids'));
 SELECT id, username, global_name, avatar_url, is_bot, updated_at
 FROM users
 WHERE id IN (sqlc.slice('ids'));
+
+-- name: GetUserAvatarsByUserIDs :many
+SELECT user_id, avatar_url, downloaded_at, sha256, last_seen_at, download_attempted_at
+FROM user_avatars
+WHERE user_id IN (sqlc.slice('user_ids'));
+
+-- name: GetGuildIconsByGuildIDs :many
+SELECT guild_id, icon_url, downloaded_at, sha256, last_seen_at, download_attempted_at
+FROM guild_icons
+WHERE guild_id IN (sqlc.slice('guild_ids'));
 
 -- name: GetAttachmentsByMessageIDs :many
 SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256, last_seen_at, download_attempted_at

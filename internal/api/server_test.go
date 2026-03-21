@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -20,8 +22,16 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 
 	store := newTestArchive(t)
 	seedArchive(t, store)
+	mediaDir := t.TempDir()
+	avatarPath := filepath.Join(mediaDir, "sha256", "av", "avatarhash")
+	if err := os.MkdirAll(filepath.Dir(avatarPath), 0o755); err != nil {
+		t.Fatalf("create avatar dir: %v", err)
+	}
+	if err := os.WriteFile(avatarPath, []byte("avatar-bytes"), 0o644); err != nil {
+		t.Fatalf("write avatar file: %v", err)
+	}
 
-	server := httptest.NewServer(NewHandler(slog.Default(), store))
+	server := httptest.NewServer(NewHandler(slog.Default(), store, mediaDir))
 	t.Cleanup(server.Close)
 
 	guildsResp := readJSON[[]tGuildSummary](t, server.URL+"/api/guilds")
@@ -30,6 +40,9 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 	}
 	if guildsResp[0].ID != "guild-1" {
 		t.Fatalf("expected guild ID guild-1, got %q", guildsResp[0].ID)
+	}
+	if guildsResp[0].IconURL == nil || *guildsResp[0].IconURL != "/media/sha256/gu/guildhash" {
+		t.Fatalf("expected local guild icon URL, got %v", guildsResp[0].IconURL)
 	}
 
 	channelsResp := readJSON[[]tChannelSummary](t, server.URL+"/api/channels?guild_id=guild-1")
@@ -67,7 +80,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 	if msg.Author.GlobalName == nil || *msg.Author.GlobalName != "Archiver" {
 		t.Fatalf("expected author global name Archiver, got %v", msg.Author.GlobalName)
 	}
-	if msg.Author.AvatarURL == nil || *msg.Author.AvatarURL != "https://cdn.example/avatar.png" {
+	if msg.Author.AvatarURL == nil || *msg.Author.AvatarURL != "/media/sha256/av/avatarhash" {
 		t.Fatalf("expected author avatar URL, got %v", msg.Author.AvatarURL)
 	}
 	if msg.Author.IsBot {
@@ -263,7 +276,7 @@ func TestArchiveAPIDocs(t *testing.T) {
 	t.Parallel()
 
 	store := newTestArchive(t)
-	server := httptest.NewServer(NewHandler(slog.Default(), store))
+	server := httptest.NewServer(NewHandler(slog.Default(), store, t.TempDir()))
 	t.Cleanup(server.Close)
 
 	docsResp, err := http.Get(server.URL + "/api/docs")
@@ -349,11 +362,48 @@ func TestArchiveAPIDocs(t *testing.T) {
 	assertSchemaPropertyExample(t, schemas, "AuthorSummary", "avatar_url", "https://cdn.example/avatar.png")
 }
 
+func TestWebUISecurityHeadersOnlyOnFrontendRoutes(t *testing.T) {
+	t.Parallel()
+
+	store := newTestArchive(t)
+	server := httptest.NewServer(NewHandler(slog.Default(), store, t.TempDir()))
+	t.Cleanup(server.Close)
+
+	frontendPaths := []string{"/", "/channels/channel-1"}
+	for _, frontendPath := range frontendPaths {
+		resp, err := http.Get(server.URL + frontendPath)
+		if err != nil {
+			t.Fatalf("get frontend path %s: %v", frontendPath, err)
+		}
+		resp.Body.Close()
+		assertWebUISecurityHeaders(t, resp.Header)
+	}
+
+	apiResp, err := http.Get(server.URL + "/api/healthz")
+	if err != nil {
+		t.Fatalf("get api health: %v", err)
+	}
+	defer apiResp.Body.Close()
+
+	if got := apiResp.Header.Get("Content-Security-Policy"); got != "" {
+		t.Fatalf("expected api response to omit Content-Security-Policy, got %q", got)
+	}
+	if got := apiResp.Header.Get("X-Frame-Options"); got != "" {
+		t.Fatalf("expected api response to omit X-Frame-Options, got %q", got)
+	}
+	if got := apiResp.Header.Get("X-Content-Type-Options"); got != "" {
+		t.Fatalf("expected api response to omit X-Content-Type-Options, got %q", got)
+	}
+	if got := apiResp.Header.Get("Referrer-Policy"); got != "" {
+		t.Fatalf("expected api response to omit Referrer-Policy, got %q", got)
+	}
+}
+
 func TestMissingAssetsPlaceholder(t *testing.T) {
 	t.Parallel()
 
 	store := newTestArchive(t)
-	server := httptest.NewServer(NewHandler(slog.Default(), store))
+	server := httptest.NewServer(NewHandler(slog.Default(), store, t.TempDir()))
 	t.Cleanup(server.Close)
 
 	apiDocsResp, err := http.Get(server.URL + "/api/docs")
@@ -490,8 +540,26 @@ func assertSchemaPropertyExample(t *testing.T, schemas map[string]any, schemaNam
 	}
 }
 
+func assertWebUISecurityHeaders(t *testing.T, header http.Header) {
+	t.Helper()
+
+	if got := header.Get("Content-Security-Policy"); got != webUICSP {
+		t.Fatalf("expected Content-Security-Policy %q, got %q", webUICSP, got)
+	}
+	if got := header.Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("expected X-Frame-Options DENY, got %q", got)
+	}
+	if got := header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("expected X-Content-Type-Options nosniff, got %q", got)
+	}
+	if got := header.Get("Referrer-Policy"); got != "strict-origin-when-cross-origin" {
+		t.Fatalf("expected Referrer-Policy strict-origin-when-cross-origin, got %q", got)
+	}
+}
+
 type tGuildSummary struct {
-	ID string `json:"id"`
+	ID      string  `json:"id"`
+	IconURL *string `json:"icon_url,omitempty"`
 }
 
 type tChannelSummary struct {
@@ -635,6 +703,31 @@ func seedArchive(t *testing.T, store *archive.Archive) {
 		t.Fatalf("insert guild 2: %v", err)
 	}
 
+	if err := queries.UpsertGuild(ctx, db.UpsertGuildParams{
+		ID:        "guild-empty",
+		Name:      sql.NullString{String: "Empty Guild", Valid: true},
+		IconUrl:   sql.NullString{String: "https://cdn.example/guild-empty.png", Valid: true},
+		UpdatedAt: "2026-03-21T10:00:45Z",
+	}); err != nil {
+		t.Fatalf("insert empty guild: %v", err)
+	}
+
+	if err := queries.UpsertGuildIcon(ctx, db.UpsertGuildIconParams{
+		GuildID:    "guild-1",
+		IconUrl:    "https://cdn.example/guild.png",
+		LastSeenAt: sql.NullString{String: "2026-03-21T10:00:00Z", Valid: true},
+	}); err != nil {
+		t.Fatalf("insert guild icon: %v", err)
+	}
+
+	if err := queries.MarkGuildIconDownloaded(ctx, db.MarkGuildIconDownloadedParams{
+		DownloadedAt: sql.NullString{String: "2026-03-21T10:00:05Z", Valid: true},
+		Sha256:       sql.NullString{String: "guildhash", Valid: true},
+		GuildID:      "guild-1",
+	}); err != nil {
+		t.Fatalf("mark guild icon downloaded: %v", err)
+	}
+
 	if err := queries.UpsertChannel(ctx, db.UpsertChannelParams{
 		ID:        "channel-1",
 		GuildID:   sql.NullString{String: "guild-1", Valid: true},
@@ -655,6 +748,17 @@ func seedArchive(t *testing.T, store *archive.Archive) {
 		UpdatedAt: "2026-03-21T10:05:30Z",
 	}); err != nil {
 		t.Fatalf("insert channel 2: %v", err)
+	}
+
+	if err := queries.UpsertChannel(ctx, db.UpsertChannelParams{
+		ID:        "channel-empty",
+		GuildID:   sql.NullString{String: "guild-1", Valid: true},
+		Name:      sql.NullString{String: "quiet-room", Valid: true},
+		Type:      sql.NullInt64{Int64: 0, Valid: true},
+		Topic:     sql.NullString{String: "No messages yet", Valid: true},
+		UpdatedAt: "2026-03-21T10:05:45Z",
+	}); err != nil {
+		t.Fatalf("insert empty channel: %v", err)
 	}
 
 	if err := queries.UpsertUser(ctx, db.UpsertUserParams{
@@ -691,6 +795,22 @@ func seedArchive(t *testing.T, store *archive.Archive) {
 		"2026-03-21T10:12:00Z", "abc123", "2026-03-21T10:11:30Z", "attach-1",
 	); err != nil {
 		t.Fatalf("mark attachment downloaded: %v", err)
+	}
+
+	if err := queries.UpsertUserAvatar(ctx, db.UpsertUserAvatarParams{
+		UserID:     "user-1",
+		AvatarUrl:  "https://cdn.example/avatar.png",
+		LastSeenAt: sql.NullString{String: "2026-03-21T10:11:30Z", Valid: true},
+	}); err != nil {
+		t.Fatalf("insert user avatar: %v", err)
+	}
+
+	if err := queries.MarkUserAvatarDownloaded(ctx, db.MarkUserAvatarDownloadedParams{
+		DownloadedAt: sql.NullString{String: "2026-03-21T10:12:30Z", Valid: true},
+		Sha256:       sql.NullString{String: "avatarhash", Valid: true},
+		UserID:       "user-1",
+	}); err != nil {
+		t.Fatalf("mark user avatar downloaded: %v", err)
 	}
 }
 

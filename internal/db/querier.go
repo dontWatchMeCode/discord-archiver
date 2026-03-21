@@ -17,11 +17,13 @@ type Querier interface {
 	GetChannelByID(ctx context.Context, id string) (Channel, error)
 	GetChannelsByIDs(ctx context.Context, ids []string) ([]Channel, error)
 	GetGuildByID(ctx context.Context, id string) (Guild, error)
+	GetGuildIconsByGuildIDs(ctx context.Context, guildIds []string) ([]GuildIcon, error)
 	GetGuildsByIDs(ctx context.Context, ids []string) ([]Guild, error)
 	GetLatestMessageVersion(ctx context.Context, messageID string) (MessageVersion, error)
 	GetLatestMessagesByChannel(ctx context.Context, arg GetLatestMessagesByChannelParams) ([]GetLatestMessagesByChannelRow, error)
 	GetMessageByID(ctx context.Context, id string) (GetMessageByIDRow, error)
 	GetMessageCount(ctx context.Context) (int64, error)
+	GetUserAvatarsByUserIDs(ctx context.Context, userIds []string) ([]UserAvatar, error)
 	GetUsersByIDs(ctx context.Context, ids []string) ([]User, error)
 	InsertAttachment(ctx context.Context, arg InsertAttachmentParams) error
 	InsertMessageVersion(ctx context.Context, arg InsertMessageVersionParams) error

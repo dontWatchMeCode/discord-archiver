@@ -22,6 +22,8 @@ const (
 	defaultMessageLimit = 50
 	maxMessageLimit     = 200
 
+	webUICSP = "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'"
+
 	missingAssetsPlaceholder = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -190,18 +192,18 @@ type searchMessagesResponse struct {
 	} `json:"body"`
 }
 
-func NewServer(listen string, logger *slog.Logger, store *archive.Archive) *Server {
+func NewServer(listen string, logger *slog.Logger, store *archive.Archive, mediaDir string) *Server {
 	return &Server{
 		logger: logger,
 		listen: listen,
 		httpServer: &http.Server{
 			Addr:    listen,
-			Handler: NewHandler(logger, store),
+			Handler: NewHandler(logger, store, mediaDir),
 		},
 	}
 }
 
-func NewHandler(logger *slog.Logger, store *archive.Archive) http.Handler {
+func NewHandler(logger *slog.Logger, store *archive.Archive, mediaDir string) http.Handler {
 	mux := http.NewServeMux()
 	config := huma.DefaultConfig("Discord Archiver API", "0.1.0")
 	config.Info.Description = "HTTP API for querying a local Discord archive database."
@@ -273,12 +275,22 @@ func NewHandler(logger *slog.Logger, store *archive.Archive) http.Handler {
 		Tags:        []string{"Messages"},
 	}, service.getMessage)
 
+	if mediaDir != "" {
+		mux.Handle("/media/", http.StripPrefix("/media/", http.FileServer(http.Dir(mediaDir))))
+	}
+
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/media/") {
+			http.NotFound(w, r)
+			return
+		}
+
 		if !webembed.HasAssets() {
 			if strings.HasPrefix(r.URL.Path, "/api/") {
 				http.NotFound(w, r)
 				return
 			}
+			applyWebUISecurityHeaders(w.Header())
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(missingAssetsPlaceholder))
@@ -305,13 +317,22 @@ func NewHandler(logger *slog.Logger, store *archive.Archive) http.Handler {
 				return
 			}
 			indexFile.Close()
+			applyWebUISecurityHeaders(w.Header())
 			http.ServeFileFS(w, r, assets, "index.html")
 			return
 		}
 		f.Close()
+		applyWebUISecurityHeaders(w.Header())
 		http.ServeFileFS(w, r, assets, filePath)
 	})
 	return mux
+}
+
+func applyWebUISecurityHeaders(header http.Header) {
+	header.Set("Content-Security-Policy", webUICSP)
+	header.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("X-Frame-Options", "DENY")
 }
 
 func (s *Server) ListenAndServe() error {
@@ -373,14 +394,19 @@ func (s *service) listGuilds(ctx context.Context, _ *struct{}) (*listGuildsRespo
 		return nil, huma.Error500InternalServerError("list archived guilds")
 	}
 
+	guildIDs := make([]string, 0, len(guilds))
+	for _, guild := range guilds {
+		guildIDs = append(guildIDs, guild.ID)
+	}
+
+	iconMap, err := s.loadGuildIconMap(ctx, guildIDs)
+	if err != nil {
+		return nil, err
+	}
+
 	items := make([]guildSummary, 0, len(guilds))
 	for _, g := range guilds {
-		items = append(items, guildSummary{
-			ID:        g.ID,
-			Name:      nullableString(g.Name),
-			IconURL:   nullableString(g.IconUrl),
-			UpdatedAt: g.UpdatedAt,
-		})
+		items = append(items, hydrateGuildSummary(g, iconMap))
 	}
 
 	return &listGuildsResponse{Body: items}, nil
@@ -436,14 +462,14 @@ func (s *service) listMessages(ctx context.Context, input *listMessagesInput) (*
 		records = append(records, messageRecordFromChannelRow(row))
 	}
 
-	authorMap, attachmentMap, err := s.loadMessageRelations(ctx, records)
+	authorMap, avatarMap, attachmentMap, err := s.loadMessageRelations(ctx, records)
 	if err != nil {
 		return nil, err
 	}
 
 	items := make([]messageSummary, 0, len(rows))
 	for _, record := range records {
-		items = append(items, hydrateMessageSummary(record, authorMap, attachmentMap))
+		items = append(items, hydrateMessageSummary(record, authorMap, avatarMap, attachmentMap))
 	}
 
 	out := &listMessagesResponse{}
@@ -468,7 +494,7 @@ func (s *service) getMessage(ctx context.Context, input *getMessageInput) (*mess
 
 	record := messageRecordFromGetMessageRow(row)
 
-	authorMap, attachmentMap, err := s.loadMessageRelations(ctx, []messageRecord{record})
+	authorMap, avatarMap, attachmentMap, err := s.loadMessageRelations(ctx, []messageRecord{record})
 	if err != nil {
 		return nil, err
 	}
@@ -480,7 +506,7 @@ func (s *service) getMessage(ctx context.Context, input *getMessageInput) (*mess
 	}
 
 	out := &messageDetailResponse{}
-	out.Body.Message = hydrateMessageSummary(record, authorMap, attachmentMap)
+	out.Body.Message = hydrateMessageSummary(record, authorMap, avatarMap, attachmentMap)
 	out.Body.Channel = hydrateChannelSummary(channel)
 
 	if channel.GuildID.Valid {
@@ -491,7 +517,11 @@ func (s *service) getMessage(ctx context.Context, input *getMessageInput) (*mess
 				return nil, huma.Error500InternalServerError("get message guild context")
 			}
 		} else {
-			guildSummary := hydrateGuildSummary(guild)
+			iconMap, err := s.loadGuildIconMap(ctx, []string{guild.ID})
+			if err != nil {
+				return nil, err
+			}
+			guildSummary := hydrateGuildSummary(guild, iconMap)
 			out.Body.Guild = &guildSummary
 		}
 	}
@@ -548,12 +578,22 @@ func (s *service) searchMessages(ctx context.Context, input *searchMessagesInput
 		records = append(records, messageRecordFromSearchRow(row))
 	}
 
-	authorMap, attachmentMap, err := s.loadMessageRelations(ctx, records)
+	authorMap, avatarMap, attachmentMap, err := s.loadMessageRelations(ctx, records)
 	if err != nil {
 		return nil, err
 	}
 
 	channelMap, guildMap, err := s.loadMessageContexts(ctx, records)
+	if err != nil {
+		return nil, err
+	}
+
+	guildIDs := make([]string, 0, len(guildMap))
+	for guildID := range guildMap {
+		guildIDs = append(guildIDs, guildID)
+	}
+
+	iconMap, err := s.loadGuildIconMap(ctx, guildIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -568,12 +608,12 @@ func (s *service) searchMessages(ctx context.Context, input *searchMessagesInput
 		}
 
 		result := searchMessageResult{
-			Message: hydrateMessageSummary(record, authorMap, attachmentMap),
+			Message: hydrateMessageSummary(record, authorMap, avatarMap, attachmentMap),
 			Channel: hydrateChannelSummary(channel),
 		}
 		if channel.GuildID.Valid {
 			if guild, ok := guildMap[channel.GuildID.String]; ok {
-				guildSummary := hydrateGuildSummary(guild)
+				guildSummary := hydrateGuildSummary(guild, iconMap)
 				result.Guild = &guildSummary
 			}
 		}
@@ -589,7 +629,7 @@ func (s *service) searchMessages(ctx context.Context, input *searchMessagesInput
 	return out, nil
 }
 
-func (s *service) loadMessageRelations(ctx context.Context, records []messageRecord) (map[string]db.User, map[string][]db.Attachment, error) {
+func (s *service) loadMessageRelations(ctx context.Context, records []messageRecord) (map[string]db.User, map[string]db.UserAvatar, map[string][]db.Attachment, error) {
 	authorIDs := make([]string, 0)
 	authorIDSet := make(map[string]bool)
 	messageIDs := make([]string, 0, len(records))
@@ -606,17 +646,29 @@ func (s *service) loadMessageRelations(ctx context.Context, records []messageRec
 		authors, err := s.store.Queries.GetUsersByIDs(ctx, authorIDs)
 		if err != nil {
 			s.logger.Error("get authors", "error", err)
-			return nil, nil, huma.Error500InternalServerError("get message authors")
+			return nil, nil, nil, huma.Error500InternalServerError("get message authors")
 		}
 		for _, author := range authors {
 			authorMap[author.ID] = author
 		}
 	}
 
+	avatarMap := make(map[string]db.UserAvatar)
+	if len(authorIDs) > 0 {
+		avatars, err := s.store.Queries.GetUserAvatarsByUserIDs(ctx, authorIDs)
+		if err != nil {
+			s.logger.Error("get user avatars", "error", err)
+			return nil, nil, nil, huma.Error500InternalServerError("get message author avatars")
+		}
+		for _, avatar := range avatars {
+			avatarMap[avatar.UserID] = avatar
+		}
+	}
+
 	attachments, err := s.store.Queries.GetAttachmentsByMessageIDs(ctx, messageIDs)
 	if err != nil {
 		s.logger.Error("get attachments", "error", err)
-		return nil, nil, huma.Error500InternalServerError("get message attachments")
+		return nil, nil, nil, huma.Error500InternalServerError("get message attachments")
 	}
 
 	attachmentMap := make(map[string][]db.Attachment)
@@ -624,7 +676,7 @@ func (s *service) loadMessageRelations(ctx context.Context, records []messageRec
 		attachmentMap[attachment.MessageID] = append(attachmentMap[attachment.MessageID], attachment)
 	}
 
-	return authorMap, attachmentMap, nil
+	return authorMap, avatarMap, attachmentMap, nil
 }
 
 func (s *service) loadMessageContexts(ctx context.Context, records []messageRecord) (map[string]db.Channel, map[string]db.Guild, error) {
@@ -673,6 +725,25 @@ func (s *service) loadMessageContexts(ctx context.Context, records []messageReco
 	return channelMap, guildMap, nil
 }
 
+func (s *service) loadGuildIconMap(ctx context.Context, guildIDs []string) (map[string]db.GuildIcon, error) {
+	iconMap := make(map[string]db.GuildIcon)
+	if len(guildIDs) == 0 {
+		return iconMap, nil
+	}
+
+	icons, err := s.store.Queries.GetGuildIconsByGuildIDs(ctx, guildIDs)
+	if err != nil {
+		s.logger.Error("get guild icons", "error", err)
+		return nil, huma.Error500InternalServerError("get guild icons")
+	}
+
+	for _, icon := range icons {
+		iconMap[icon.GuildID] = icon
+	}
+
+	return iconMap, nil
+}
+
 func hydrateChannelSummary(channel db.Channel) channelSummary {
 	return channelSummary{
 		ID:        channel.ID,
@@ -684,16 +755,22 @@ func hydrateChannelSummary(channel db.Channel) channelSummary {
 	}
 }
 
-func hydrateGuildSummary(guild db.Guild) guildSummary {
+func hydrateGuildSummary(guild db.Guild, iconMap map[string]db.GuildIcon) guildSummary {
+	iconURL := nullableString(guild.IconUrl)
+	if icon, ok := iconMap[guild.ID]; ok && icon.Sha256.Valid && icon.Sha256.String != "" {
+		localURL := mediaLocalURL(icon.Sha256.String)
+		iconURL = &localURL
+	}
+
 	return guildSummary{
 		ID:        guild.ID,
 		Name:      nullableString(guild.Name),
-		IconURL:   nullableString(guild.IconUrl),
+		IconURL:   iconURL,
 		UpdatedAt: guild.UpdatedAt,
 	}
 }
 
-func hydrateMessageSummary(record messageRecord, authorMap map[string]db.User, attachmentMap map[string][]db.Attachment) messageSummary {
+func hydrateMessageSummary(record messageRecord, authorMap map[string]db.User, avatarMap map[string]db.UserAvatar, attachmentMap map[string][]db.Attachment) messageSummary {
 	msg := messageSummary{
 		ID:              record.ID,
 		ChannelID:       record.ChannelID,
@@ -710,11 +787,16 @@ func hydrateMessageSummary(record messageRecord, authorMap map[string]db.User, a
 
 	if record.AuthorID.Valid {
 		if author, ok := authorMap[record.AuthorID.String]; ok {
+			avatarURL := nullableString(author.AvatarUrl)
+			if avatar, hasAvatar := avatarMap[record.AuthorID.String]; hasAvatar && avatar.Sha256.Valid && avatar.Sha256.String != "" {
+				localURL := mediaLocalURL(avatar.Sha256.String)
+				avatarURL = &localURL
+			}
 			msg.Author = &authorSummary{
 				ID:         author.ID,
 				Username:   nullableString(author.Username),
 				GlobalName: nullableString(author.GlobalName),
-				AvatarURL:  nullableString(author.AvatarUrl),
+				AvatarURL:  avatarURL,
 				IsBot:      author.IsBot != 0,
 			}
 		}
@@ -859,4 +941,8 @@ func attachmentLocalPath(sha256Hash string) string {
 		return path.Join("sha256", sha256Hash)
 	}
 	return path.Join("sha256", sha256Hash[:2], sha256Hash)
+}
+
+func mediaLocalURL(sha256Hash string) string {
+	return "/media/" + attachmentLocalPath(sha256Hash)
 }

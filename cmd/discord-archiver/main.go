@@ -282,7 +282,7 @@ func runServe(args []string) {
 	defer runtime.Close()
 
 	proxyServer := proxy.NewServer(*listen, logger, runtime.processor, *verbose, runtime.ca.Certificate)
-	apiServer := api.NewServer(*apiListen, logger, runtime.store)
+	apiServer := api.NewServer(*apiListen, logger, runtime.store, *mediaOpts.mediaDir)
 
 	fetcher := newMediaFetcher(logger, runtime.store, mediaOpts)
 
@@ -343,6 +343,7 @@ func runAPI(args []string) {
 	fs := flag.NewFlagSet("api", flag.ExitOnError)
 	dbPath := fs.String("db", defaultDBPath(), "sqlite database path")
 	listen := fs.String("listen", "127.0.0.1:8888", "api listen address")
+	mediaDir := fs.String("media", defaultMediaPath(), "media directory path")
 	debug := fs.Bool("debug", false, "enable debug logging")
 	fs.Parse(args)
 
@@ -350,7 +351,7 @@ func runAPI(args []string) {
 	store := openArchiveOrExit(logger, *dbPath)
 	defer store.Close()
 
-	server := api.NewServer(*listen, logger, store)
+	server := api.NewServer(*listen, logger, store, *mediaDir)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()

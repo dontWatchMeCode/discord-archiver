@@ -4,16 +4,20 @@ import type { RouteRecordRaw } from 'vue-router'
 const routes: RouteRecordRaw[] = [
   {
     path: '/',
-    name: 'home',
-    component: () => import('@/pages/HomePage.vue'),
+    redirect: '/guilds/@me',
   },
   {
-    path: '/channels/:channelId?',
+    path: '/guilds/:guildId',
+    name: 'guild-home',
+    component: () => import('@/pages/ChannelsPage.vue'),
+  },
+  {
+    path: '/guilds/:guildId/channels/:channelId?',
     name: 'channels',
     component: () => import('@/pages/ChannelsPage.vue'),
   },
   {
-    path: '/search',
+    path: '/guilds/:guildId/search',
     name: 'search',
     component: () => import('@/pages/SearchPage.vue'),
   },

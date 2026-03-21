@@ -1,111 +1,188 @@
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, type ChannelSummary, type MessageSummary } from '@/shared/api'
+import { useArchiveData } from '@/shared/composables/useArchiveData'
+
+const PAGE_SIZE = 50
 
 const route = useRoute()
-const channels = ref<ChannelSummary[]>([])
-const selectedChannelId = ref<string | null>(null)
 const messages = ref<MessageSummary[]>([])
-const loading = ref(true)
 const loadingMessages = ref(false)
+const loadingMoreMessages = ref(false)
+const hasMoreMessages = ref(false)
+const nextCursorCreatedAt = ref<string | undefined>(undefined)
+const nextCursorId = ref<string | undefined>(undefined)
 const error = ref<string | null>(null)
+const selectedChannel = ref<ChannelSummary | null>(null)
+const messagesScrollContainer = ref<HTMLElement | null>(null)
 
-onMounted(async () => {
-  try {
-    const response = await api.listChannels({})
-    channels.value = response.data ?? []
-    if (route.params.channelId) {
-      selectedChannelId.value = route.params.channelId as string
-    }
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Failed to load channels'
-  } finally {
-    loading.value = false
-  }
+const { getChannelById } = useArchiveData()
+
+const selectedChannelId = computed(() => {
+  const channelId = route.params.channelId
+  return typeof channelId === 'string' ? channelId : null
 })
 
-watch(selectedChannelId, async (newId) => {
-  if (!newId) {
-    messages.value = []
+function updatePaginationState(nextCreatedAt?: string, nextId?: string) {
+  nextCursorCreatedAt.value = nextCreatedAt
+  nextCursorId.value = nextId
+  hasMoreMessages.value = Boolean(nextCreatedAt && nextId)
+}
+
+async function maybeFillViewport() {
+  await nextTick()
+
+  const container = messagesScrollContainer.value
+  if (!container || !hasMoreMessages.value || loadingMoreMessages.value) {
     return
   }
+
+  if (container.scrollHeight <= container.clientHeight + 48) {
+    await loadMoreMessages()
+  }
+}
+
+async function loadInitialMessages(channelId: string) {
   loadingMessages.value = true
+
   try {
-    const response = await api.listChannelMessages(newId, { limit: 50 })
+    const response = await api.listChannelMessages(channelId, { limit: PAGE_SIZE })
     messages.value = response.data.messages ?? []
+    updatePaginationState(response.data.next_cursor_created_at, response.data.next_cursor_id)
+    await nextTick()
+    messagesScrollContainer.value?.scrollTo({ top: 0 })
+    await maybeFillViewport()
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Failed to load messages'
   } finally {
     loadingMessages.value = false
   }
-})
+}
+
+async function loadMoreMessages() {
+  if (!selectedChannelId.value || !hasMoreMessages.value || loadingMessages.value || loadingMoreMessages.value) {
+    return
+  }
+
+  loadingMoreMessages.value = true
+
+  try {
+    const response = await api.listChannelMessages(selectedChannelId.value, {
+      limit: PAGE_SIZE,
+      cursor_created_at: nextCursorCreatedAt.value,
+      cursor_id: nextCursorId.value,
+    })
+
+    messages.value = messages.value.concat(response.data.messages ?? [])
+    updatePaginationState(response.data.next_cursor_created_at, response.data.next_cursor_id)
+    await maybeFillViewport()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Failed to load more messages'
+  } finally {
+    loadingMoreMessages.value = false
+  }
+}
+
+function handleMessageScroll(event: Event) {
+  const target = event.target as HTMLElement
+  if (target.scrollTop + target.clientHeight >= target.scrollHeight - 320) {
+    void loadMoreMessages()
+  }
+}
+
+watch(selectedChannelId, async (newId) => {
+  error.value = null
+  selectedChannel.value = getChannelById(newId)
+  messages.value = []
+  updatePaginationState(undefined, undefined)
+
+  if (!newId) {
+    return
+  }
+
+  await loadInitialMessages(newId)
+}, { immediate: true })
 </script>
 
 <template>
-  <div class="space-y-6">
-    <h1 class="text-2xl font-bold text-base-content">Channels</h1>
+  <section class="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+    <header class="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-4 border-b border-white/5 bg-[#313338] px-5 py-4">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2 text-[#f2f3f5]">
+          <span class="text-xl text-[#949ba4]">#</span>
+          <h1 class="truncate text-base font-semibold">{{ selectedChannel?.name ?? 'Select a channel' }}</h1>
+        </div>
+        <p class="mt-1 truncate text-sm text-[#949ba4]">
+          {{ selectedChannel?.topic ?? 'Browse archived messages in a familiar Discord-style layout.' }}
+        </p>
+      </div>
+    </header>
 
-    <div v-if="loading" class="text-center py-8">
-      <span class="loading loading-spinner loading-lg text-primary"></span>
+    <div v-if="error" class="m-4 shrink-0 rounded-2xl border border-red-400/20 bg-red-500/10 px-4 py-3 text-sm text-red-100">
+      {{ error }}
     </div>
 
-    <div v-else-if="error" class="alert alert-error">
-      <span>{{ error }}</span>
+    <div v-if="!selectedChannelId" class="flex min-h-0 flex-1 items-center justify-center px-6">
+      <div class="max-w-md rounded-[28px] border border-white/5 bg-[#232428] px-8 py-10 text-center shadow-[0_24px_80px_rgba(0,0,0,0.25)]">
+        <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-white/5 text-2xl text-[#f2f3f5]">#</div>
+        <h2 class="mt-5 text-2xl font-semibold text-white">Pick a conversation</h2>
+        <p class="mt-3 text-sm leading-6 text-[#b5bac1]">
+          Choose a channel from the sidebar to open the archived message history for that guild.
+        </p>
+      </div>
     </div>
 
-    <template v-else>
-      <div class="grid md:grid-cols-3 gap-4">
-        <div class="md:col-span-1">
-          <div class="card bg-base-100 shadow h-full">
-            <div class="card-body p-4">
-              <h2 class="card-title text-sm">Select Channel</h2>
-              <ul class="menu menu-sm bg-base-200 rounded-lg p-2">
-                <li v-for="channel in channels" :key="channel.id">
-                  <a 
-                    :class="{ 'active': selectedChannelId === channel.id }"
-                    @click="selectedChannelId = channel.id"
-                  >
-                    # {{ channel.name ?? channel.id }}
-                  </a>
-                </li>
-              </ul>
+    <div v-else-if="loadingMessages" class="flex min-h-0 flex-1 items-center justify-center">
+      <span class="loading loading-spinner loading-lg text-[#f2f3f5]"></span>
+    </div>
+
+    <div
+      v-else
+      ref="messagesScrollContainer"
+      class="archive-scroll min-h-0 flex-1 overflow-y-auto px-3 py-6 sm:px-6"
+      @scroll.passive="handleMessageScroll"
+    >
+      <div class="flex flex-col gap-1">
+        <div
+          v-for="msg in messages"
+          :key="msg.id"
+          class="group grid grid-cols-[44px_minmax(0,1fr)] gap-4 rounded-2xl px-3 py-3 transition hover:bg-white/[0.03]"
+        >
+          <div class="flex h-11 w-11 items-center justify-center rounded-full bg-linear-to-br from-[#5865f2] to-[#8892ff] text-sm font-bold text-white">
+            <img
+              v-if="msg.author?.avatar_url"
+              :src="msg.author.avatar_url"
+              :alt="msg.author?.username ?? 'Unknown user'"
+              class="h-full w-full rounded-full object-cover"
+              loading="lazy"
+              referrerpolicy="no-referrer"
+            />
+            <span v-else>{{ (msg.author?.username ?? 'U').slice(0, 1).toUpperCase() }}</span>
+          </div>
+
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <span class="font-medium text-[#f2f3f5]">{{ msg.author?.username ?? 'Unknown' }}</span>
+              <span v-if="msg.author?.global_name" class="text-sm text-[#949ba4]">{{ msg.author.global_name }}</span>
+              <span class="text-xs text-[#949ba4]">{{ new Date(msg.created_at).toLocaleString() }}</span>
             </div>
+            <p class="mt-1 whitespace-pre-wrap break-words text-[15px] leading-6 text-[#dbdee1]">{{ msg.content || '(no content)' }}</p>
           </div>
         </div>
 
-        <div class="md:col-span-2">
-          <div class="card bg-base-100 shadow h-full">
-            <div class="card-body">
-              <template v-if="!selectedChannelId">
-                <div class="text-center text-base-content/50 py-8">
-                  Select a channel to view messages
-                </div>
-              </template>
-              <template v-else-if="loadingMessages">
-                <div class="text-center py-8">
-                  <span class="loading loading-spinner loading-md text-primary"></span>
-                </div>
-              </template>
-              <template v-else>
-                <div class="space-y-4 max-h-[60vh] overflow-y-auto">
-                  <div 
-                    v-for="msg in messages" 
-                    :key="msg.id" 
-                    class="p-3 bg-base-200 rounded-lg"
-                  >
-                    <div class="flex items-center gap-2 text-sm text-base-content/70 mb-1">
-                      <span class="font-medium">{{ msg.author?.username ?? 'Unknown' }}</span>
-                      <span>{{ new Date(msg.created_at).toLocaleString() }}</span>
-                    </div>
-                    <p class="text-base-content whitespace-pre-wrap">{{ msg.content }}</p>
-                  </div>
-                </div>
-              </template>
-            </div>
-          </div>
+        <div v-if="!messages.length" class="rounded-[28px] border border-dashed border-white/10 bg-black/10 px-6 py-10 text-center text-sm text-[#949ba4]">
+          No archived messages found for this channel.
+        </div>
+
+        <div v-else-if="loadingMoreMessages" class="flex items-center justify-center py-6">
+          <span class="loading loading-spinner loading-md text-[#f2f3f5]"></span>
+        </div>
+
+        <div v-else-if="!hasMoreMessages" class="py-6 text-center text-xs uppercase tracking-[0.24em] text-[#949ba4]">
+          Reached the oldest archived messages
         </div>
       </div>
-    </template>
-  </div>
+    </div>
+  </section>
 </template>

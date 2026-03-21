@@ -214,6 +214,52 @@ func (q *Queries) GetGuildByID(ctx context.Context, id string) (Guild, error) {
 	return i, err
 }
 
+const getGuildIconsByGuildIDs = `-- name: GetGuildIconsByGuildIDs :many
+SELECT guild_id, icon_url, downloaded_at, sha256, last_seen_at, download_attempted_at
+FROM guild_icons
+WHERE guild_id IN (/*SLICE:guild_ids*/?)
+`
+
+func (q *Queries) GetGuildIconsByGuildIDs(ctx context.Context, guildIds []string) ([]GuildIcon, error) {
+	query := getGuildIconsByGuildIDs
+	var queryParams []interface{}
+	if len(guildIds) > 0 {
+		for _, v := range guildIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:guild_ids*/?", strings.Repeat(",?", len(guildIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:guild_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GuildIcon{}
+	for rows.Next() {
+		var i GuildIcon
+		if err := rows.Scan(
+			&i.GuildID,
+			&i.IconUrl,
+			&i.DownloadedAt,
+			&i.Sha256,
+			&i.LastSeenAt,
+			&i.DownloadAttemptedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getGuildsByIDs = `-- name: GetGuildsByIDs :many
 SELECT id, name, icon_url, updated_at
 FROM guilds
@@ -422,6 +468,52 @@ func (q *Queries) GetMessageCount(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const getUserAvatarsByUserIDs = `-- name: GetUserAvatarsByUserIDs :many
+SELECT user_id, avatar_url, downloaded_at, sha256, last_seen_at, download_attempted_at
+FROM user_avatars
+WHERE user_id IN (/*SLICE:user_ids*/?)
+`
+
+func (q *Queries) GetUserAvatarsByUserIDs(ctx context.Context, userIds []string) ([]UserAvatar, error) {
+	query := getUserAvatarsByUserIDs
+	var queryParams []interface{}
+	if len(userIds) > 0 {
+		for _, v := range userIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:user_ids*/?", strings.Repeat(",?", len(userIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:user_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UserAvatar{}
+	for rows.Next() {
+		var i UserAvatar
+		if err := rows.Scan(
+			&i.UserID,
+			&i.AvatarUrl,
+			&i.DownloadedAt,
+			&i.Sha256,
+			&i.LastSeenAt,
+			&i.DownloadAttemptedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getUsersByIDs = `-- name: GetUsersByIDs :many
 SELECT id, username, global_name, avatar_url, is_bot, updated_at
 FROM users
@@ -575,6 +667,11 @@ const listChannels = `-- name: ListChannels :many
 SELECT id, guild_id, name, type, topic, updated_at
 FROM channels
 WHERE (?1 IS NULL OR guild_id = ?1)
+  AND EXISTS (
+    SELECT 1
+    FROM messages
+    WHERE messages.channel_id = channels.id
+  )
 ORDER BY COALESCE(name, id), id
 `
 
@@ -653,6 +750,12 @@ func (q *Queries) ListDownloadedAttachments(ctx context.Context) ([]Attachment, 
 const listGuilds = `-- name: ListGuilds :many
 SELECT id, name, icon_url, updated_at
 FROM guilds
+WHERE EXISTS (
+    SELECT 1
+    FROM channels
+    JOIN messages ON messages.channel_id = channels.id
+    WHERE channels.guild_id = guilds.id
+)
 ORDER BY COALESCE(name, id), id
 `
 
