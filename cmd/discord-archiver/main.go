@@ -38,7 +38,7 @@ type mediaOptions struct {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintf(os.Stderr, "Usage: %s <command> [options]\n\nCommands:\n  proxy  Run MITM proxy\n  media  Download attachments\n  serve  Run proxy + media watcher\n  api    Run archive HTTP API\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "Usage: %s <command> [options]\n\nCommands:\n  proxy  Run MITM proxy\n  media  Download attachments\n  serve  Run proxy + media watcher + archive API\n  api    Run archive HTTP API\n", os.Args[0])
 		os.Exit(1)
 	}
 
@@ -272,6 +272,7 @@ func runServe(args []string) {
 	dbPath := fs.String("db", defaultDBPath(), "sqlite database path")
 	mediaOpts := addMediaFlags(fs)
 	listen := fs.String("listen", "127.0.0.1:8080", "proxy listen address")
+	apiListen := fs.String("api-listen", "127.0.0.1:8888", "api listen address")
 	verbose := fs.Bool("verbose", false, "enable verbose proxy logging")
 	debug := fs.Bool("debug", false, "enable debug logging for gateway frames")
 	fs.Parse(args)
@@ -281,6 +282,7 @@ func runServe(args []string) {
 	defer runtime.Close()
 
 	proxyServer := proxy.NewServer(*listen, logger, runtime.processor, *verbose, runtime.ca.Certificate)
+	apiServer := api.NewServer(*apiListen, logger, runtime.store)
 
 	fetcher := newMediaFetcher(logger, runtime.store, mediaOpts)
 
@@ -294,6 +296,13 @@ func runServe(args []string) {
 		}
 	}()
 
+	go func() {
+		if err := apiServer.ListenAndServe(); err != nil {
+			logger.Error("api stopped", "error", err)
+			cancel()
+		}
+	}()
+
 	logger.Info("starting media watcher", "interval", fmt.Sprintf("%ds", *mediaOpts.intervalSec))
 	runWatch(ctx, logger, fetcher, time.Duration(*mediaOpts.intervalSec)*time.Second, !*mediaOpts.skipIcons, !*mediaOpts.skipAvatars)
 
@@ -301,6 +310,9 @@ func runServe(args []string) {
 	defer shutdownCancel()
 	if err := proxyServer.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.Canceled) {
 		logger.Warn("proxy shutdown failed", "error", err)
+	}
+	if err := apiServer.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.Canceled) {
+		logger.Warn("api shutdown failed", "error", err)
 	}
 }
 

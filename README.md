@@ -28,7 +28,19 @@ Not implemented yet:
 go run ./cmd/discord-archiver serve --listen :8080 --db ~/.local/share/discord-archiver/archive.db
 ```
 
+This starts:
+
+- the Discord MITM proxy on `:8080`
+- the archive API and embedded web UI on `:8888`
+- the background media watcher
+
 Then point Discord at the proxy and browse channels. Message history responses will be stored in SQLite.
+
+You can override the API/web listener with `--api-listen`, for example:
+
+```bash
+go run ./cmd/discord-archiver serve --listen :8080 --api-listen :8888
+```
 
 On first startup, the proxy also generates a local MITM root CA next to the database:
 
@@ -60,6 +72,8 @@ sqlc generate
 ### Running the API and Frontend Together
 
 The application consists of a Go API server and a Vue frontend. During development, you run them separately:
+
+If you want the backend stack in one process, `serve` now starts the proxy, API server, embedded web UI, and media watcher together. For frontend development with Vite hot reload, keep using the separate API + Vite workflow below.
 
 **1. Start the Go API server:**
 ```bash
