@@ -1,0 +1,258 @@
+{
+  "name": "Embedded Vue Frontend with Generated TypeScript API Client",
+  "branchName": "ralph/embedded-vue-frontend-typescript-api-client",
+  "description": "Add an embedded Vue frontend served by the Go binary, move the API under /api, expose OpenAPI/docs under /api, and generate a committed Orval TypeScript client from the live spec.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Create Bun-based frontend workspace in web/",
+      "description": "As a developer, I want a dedicated Vue/Vite frontend workspace in this repo so that the UI can be built and maintained alongside the Go backend.",
+      "acceptanceCriteria": [
+        "Add a top-level `web/` directory for the frontend application",
+        "Add Vue 3, Vite, TypeScript, and Bun project configuration under `web/`",
+        "Add `bun.lock` as the canonical committed frontend lockfile",
+        "Add package scripts for development, build, typecheck, and client generation",
+        "Add `.gitignore` entries appropriate for frontend dependencies and build output",
+        "The frontend workspace structure is documented or self-explanatory for future contributors",
+        "make check passes",
+        "go test ./... passes",
+        "make nilaway passes",
+        "bun --cwd web run typecheck passes",
+        "bun --cwd web run build passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-002",
+      "title": "Add Tailwind CSS and DaisyUI foundation",
+      "description": "As a frontend developer, I want Tailwind CSS and DaisyUI configured so that the frontend has a consistent utility and component styling system.",
+      "acceptanceCriteria": [
+        "Add Tailwind CSS configuration to the `web/` app",
+        "Add DaisyUI configuration and register it with Tailwind",
+        "Ensure the frontend build processes Tailwind styles correctly",
+        "Add a global stylesheet entrypoint that includes Tailwind layers",
+        "Confirm the Vue app can render at least one DaisyUI-styled component in the initial shell",
+        "make check passes",
+        "go test ./... passes",
+        "make nilaway passes",
+        "bun --cwd web run typecheck passes",
+        "bun --cwd web run build passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "",
+      "dependsOn": ["US-001"]
+    },
+    {
+      "id": "US-003",
+      "title": "Namespace HTTP API under /api",
+      "description": "As a frontend developer, I want API routes under `/api/*` so that SPA routes can safely use `/` without colliding with backend endpoints.",
+      "acceptanceCriteria": [
+        "Mount or move existing API endpoints from top-level paths to `/api/*`",
+        "Preserve the existing endpoint surface and semantics after namespacing",
+        "Ensure API docs remain accessible for the generated OpenAPI workflow",
+        "Update any route tests to validate the `/api/*` paths",
+        "Ensure the root path no longer conflicts with API route registration",
+        "make check passes",
+        "go test ./... passes",
+        "make nilaway passes",
+        "bun --cwd web run typecheck passes",
+        "bun --cwd web run build passes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-004",
+      "title": "Keep OpenAPI docs available under /api",
+      "description": "As a frontend developer, I want the Go API to expose a stable OpenAPI document and docs UI under `/api` so that the frontend client can be generated automatically and the API can still be inspected manually.",
+      "acceptanceCriteria": [
+        "The running Go API exposes the canonical OpenAPI document at `/api/openapi.json`",
+        "The docs UI is reachable at `/api/docs`",
+        "Generated OpenAPI output reflects the `/api/*` route namespace",
+        "Existing API schema and operation coverage remain intact after route changes",
+        "make check passes",
+        "go test ./... passes",
+        "make nilaway passes",
+        "bun --cwd web run typecheck passes",
+        "bun --cwd web run build passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": "",
+      "dependsOn": ["US-003"]
+    },
+    {
+      "id": "US-005",
+      "title": "Generate TypeScript client with Orval",
+      "description": "As a frontend developer, I want a generated typed client from the Go OpenAPI spec so that frontend API usage stays synchronized with the backend contract.",
+      "acceptanceCriteria": [
+        "Add Orval configuration under `web/`",
+        "Configure generation from the live Go API endpoint at `/api/openapi.json`",
+        "Generate client code into `web/src/shared/api/generated/`",
+        "Commit generated client files to the repository",
+        "Provide a Bun script that regenerates the client deterministically",
+        "Generated client output is usable by the Vue app without manual edits",
+        "make check passes",
+        "go test ./... passes",
+        "make nilaway passes",
+        "bun --cwd web run typecheck passes",
+        "bun --cwd web run build passes"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": "",
+      "dependsOn": ["US-001", "US-004"]
+    },
+    {
+      "id": "US-006",
+      "title": "Add frontend API integration layer",
+      "description": "As a frontend developer, I want a shared API integration layer around the generated client so that Vue features can call the backend consistently.",
+      "acceptanceCriteria": [
+        "Add a shared frontend API module that imports the generated Orval output",
+        "Configure the client to target the same-origin `/api` base path in production",
+        "Support local development against the Go API without changing generated files manually",
+        "Keep handwritten API wrapper logic separate from generated code",
+        "make check passes",
+        "go test ./... passes",
+        "make nilaway passes",
+        "bun --cwd web run typecheck passes",
+        "bun --cwd web run build passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": "",
+      "dependsOn": ["US-005"]
+    },
+    {
+      "id": "US-007",
+      "title": "Build and embed frontend assets into Go",
+      "description": "As an operator, I want the Vue app embedded into the Go binary so that a single binary can serve the production frontend and API.",
+      "acceptanceCriteria": [
+        "Configure Vite production output to a deterministic build directory such as `web/dist`",
+        "Add a Go package using `go:embed` to include built frontend assets",
+        "Ensure the Go binary can serve embedded assets when they are available",
+        "Document or script the required build order so embedded assets are present before release steps",
+        "The embedded asset approach does not require runtime access to external static files",
+        "make check passes",
+        "go test ./... passes",
+        "make nilaway passes",
+        "bun --cwd web run typecheck passes",
+        "bun --cwd web run build passes"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": "",
+      "dependsOn": ["US-001"]
+    },
+    {
+      "id": "US-008",
+      "title": "Serve embedded SPA and static assets from Go",
+      "description": "As a user, I want the Go server to serve the embedded frontend so that I can open the app directly from the binary.",
+      "acceptanceCriteria": [
+        "Serve built frontend assets from embedded files over HTTP",
+        "Serve `index.html` for SPA routes that are not API routes or static asset requests",
+        "Return static assets directly when the requested embedded file exists",
+        "Preserve normal 404 behavior for unknown API routes under `/api/*`",
+        "Ensure frontend serving is integrated into the API server startup path",
+        "make check passes",
+        "go test ./... passes",
+        "make nilaway passes",
+        "bun --cwd web run typecheck passes",
+        "bun --cwd web run build passes"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": "",
+      "dependsOn": ["US-003", "US-007"]
+    },
+    {
+      "id": "US-009",
+      "title": "Add root-level convenience commands",
+      "description": "As a developer, I want root-level make targets for frontend workflows so that common build and generation tasks are easy to discover and run from the repository root.",
+      "acceptanceCriteria": [
+        "Add root `Makefile` targets for at least frontend build and client generation",
+        "Root make targets delegate to the Bun-based frontend commands rather than duplicating logic",
+        "Add or update `make check` so it includes frontend typecheck and build once `web/` exists",
+        "New make targets are documented for contributors",
+        "make check passes",
+        "go test ./... passes",
+        "make nilaway passes",
+        "bun --cwd web run typecheck passes",
+        "bun --cwd web run build passes"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": "",
+      "dependsOn": ["US-001"]
+    },
+    {
+      "id": "US-010",
+      "title": "Add developer workflow for frontend and API",
+      "description": "As a developer, I want a repeatable local workflow so that I can run the Go API, generate the client, and build the frontend consistently.",
+      "acceptanceCriteria": [
+        "Add frontend scripts for `dev`, `build`, `typecheck`, and `generate:client`",
+        "Add repository-level documentation describing how to run the Go API and frontend together",
+        "Document how to regenerate the client from `/api/openapi.json`",
+        "Document how production assets are embedded into the Go binary",
+        "Ensure the recommended workflow aligns with the repo's existing CLI/server conventions in `cmd/discord-archiver/main.go`",
+        "make check passes",
+        "go test ./... passes",
+        "make nilaway passes",
+        "bun --cwd web run typecheck passes",
+        "bun --cwd web run build passes"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": "",
+      "dependsOn": ["US-005", "US-007", "US-009"]
+    },
+    {
+      "id": "US-011",
+      "title": "Add initial frontend application shell",
+      "description": "As a user, I want the embedded app to load a minimal Vue shell so that the frontend serving path is validated end-to-end.",
+      "acceptanceCriteria": [
+        "Add a minimal Vue app entrypoint, router, and application shell in `web/src/`",
+        "The production build produces an `index.html` and asset bundle consumable by Go embedding",
+        "The root route `/` returns the frontend application instead of API docs",
+        "The app can import and compile against the generated client code",
+        "The initial shell uses Tailwind CSS and DaisyUI styling",
+        "make check passes",
+        "go test ./... passes",
+        "make nilaway passes",
+        "bun --cwd web run typecheck passes",
+        "bun --cwd web run build passes"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": "",
+      "dependsOn": ["US-002", "US-005", "US-008"]
+    },
+    {
+      "id": "US-012",
+      "title": "Define missing-asset fallback behavior",
+      "description": "As a developer, I want explicit fallback behavior when embedded frontend assets are not available so that local development can continue without forcing a full production asset build first.",
+      "acceptanceCriteria": [
+        "The server serves a clear placeholder HTML page when embedded frontend assets are missing",
+        "The placeholder explicitly states that frontend assets have not been built or embedded",
+        "Fallback behavior does not break `/api/*`, `/api/openapi.json`, or `/api/docs`",
+        "Fallback behavior is clearly limited to development-oriented use and does not silently masquerade as a successful production embed",
+        "The chosen behavior is testable and reflected in server startup or serving logic",
+        "make check passes",
+        "go test ./... passes",
+        "make nilaway passes",
+        "bun --cwd web run typecheck passes",
+        "bun --cwd web run build passes"
+      ],
+      "priority": 12,
+      "passes": false,
+      "notes": "",
+      "dependsOn": ["US-008"]
+    }
+  ]
+}
