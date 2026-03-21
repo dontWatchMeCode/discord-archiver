@@ -55,6 +55,21 @@ certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n discord-archiver -i ~/.local/sha
 sqlc generate
 ```
 
+## Make Targets
+
+The following make targets are available:
+
+- `make check` - Run all quality checks (Go tests, NilAway, frontend typecheck, frontend build)
+- `make build` - Build the complete application (frontend + Go binary) into `bin/discord-archiver`
+- `make nilaway` - Run NilAway static analysis
+
+### Frontend Targets
+
+- `make frontend-build` - Build the Vue frontend (typecheck + Vite build)
+- `make frontend-typecheck` - Run TypeScript type checking on the frontend
+- `make frontend-generate` - Generate TypeScript API client from OpenAPI spec (requires running API)
+- `make frontend-dev` - Start the Vite development server
+
 ## Run NilAway
 
 NilAway is tracked as a module tool dependency, so you can run it through `go tool`:
