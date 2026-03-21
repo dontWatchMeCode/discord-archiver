@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { api, type SearchMessageResult } from '@/shared/api'
 import { authorDisplayName, buildMessageAuthorLookup, mentionAvatarUrl, mentionInitial, messageFragments } from '@/shared/messageMentions'
 import MessageAttachments from '@/shared/components/MessageAttachments.vue'
+import { DM_GUILD_ID } from '@/shared/composables/useArchiveData'
 
+const router = useRouter()
 const query = ref('')
 const results = ref<SearchMessageResult[]>([])
 const loading = ref(false)
@@ -28,6 +31,19 @@ const filteredResults = computed(() => results.value.filter((result) => {
 
 function fragmentsForResult(result: SearchMessageResult) {
   return messageFragments(result.message.content, authorLookup.value)
+}
+
+function openResultChannel(result: SearchMessageResult) {
+  void router.push({
+    name: 'channels',
+    params: {
+      guildId: result.guild?.id ?? result.message.guild_id ?? DM_GUILD_ID,
+      channelId: result.channel.id,
+    },
+    query: {
+      messageId: result.message.id,
+    },
+  })
 }
 
 async function handleSearch() {
@@ -157,6 +173,13 @@ watch(query, (value) => {
                 <span v-else class="rounded-full border border-white/10 px-2 py-1 text-[#b5bac1]">
                   DMs
                 </span>
+                <button
+                  type="button"
+                  class="rounded-full border border-white/10 px-2 py-1 text-[#b5bac1] transition hover:border-[#5865f2]/50 hover:bg-[#5865f2]/10 hover:text-white"
+                  @click="openResultChannel(result)"
+                >
+                  Go to channel
+                </button>
               </div>
               <p v-if="fragmentsForResult(result).length" class="mt-2 whitespace-pre-wrap break-words text-[15px] leading-6 text-[#dbdee1]">
                 <template v-for="(fragment, index) in fragmentsForResult(result)" :key="`${result.message.id}-${index}`">

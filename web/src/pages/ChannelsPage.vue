@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, type ChannelSummary, type MessageSummary } from '@/shared/api'
 import { useArchiveData } from '@/shared/composables/useArchiveData'
@@ -18,12 +18,26 @@ const nextCursorId = ref<string | undefined>(undefined)
 const error = ref<string | null>(null)
 const selectedChannel = ref<ChannelSummary | null>(null)
 const messagesScrollContainer = ref<HTMLElement | null>(null)
+const activeMessageId = ref<string | null>(null)
+
+let highlightTimeout: ReturnType<typeof setTimeout> | null = null
+
+onBeforeUnmount(() => {
+  if (highlightTimeout) {
+    clearTimeout(highlightTimeout)
+  }
+})
 
 const { channelDisplayName, getChannelById } = useArchiveData()
 
 const selectedChannelId = computed(() => {
   const channelId = route.params.channelId
   return typeof channelId === 'string' ? channelId : null
+})
+
+const targetMessageId = computed(() => {
+  const messageId = route.query.messageId
+  return typeof messageId === 'string' ? messageId : null
 })
 
 const authorLookup = computed(() => buildMessageAuthorLookup(messages.value))
@@ -68,15 +82,52 @@ async function loadInitialMessages(channelId: string) {
   }
 }
 
-async function loadMoreMessages() {
-  if (!selectedChannelId.value || !hasMoreMessages.value || loadingMessages.value || loadingMoreMessages.value) {
+async function loadMessagesUntilFound(channelId: string, messageId: string) {
+  while (!messages.value.some((message) => message.id === messageId) && hasMoreMessages.value) {
+    await loadMoreMessages(channelId)
+  }
+}
+
+async function scrollToMessage(messageId: string) {
+  await nextTick()
+
+  const container = messagesScrollContainer.value
+  const target = container?.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`)
+  if (!container || !target) {
+    return
+  }
+
+  target.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  activeMessageId.value = messageId
+
+  if (highlightTimeout) {
+    clearTimeout(highlightTimeout)
+  }
+
+  highlightTimeout = setTimeout(() => {
+    if (activeMessageId.value === messageId) {
+      activeMessageId.value = null
+    }
+  }, 2500)
+}
+
+async function revealTargetMessage(channelId: string, messageId: string) {
+  await loadMessagesUntilFound(channelId, messageId)
+
+  if (messages.value.some((message) => message.id === messageId)) {
+    await scrollToMessage(messageId)
+  }
+}
+
+async function loadMoreMessages(channelId = selectedChannelId.value) {
+  if (!channelId || !hasMoreMessages.value || loadingMessages.value || loadingMoreMessages.value) {
     return
   }
 
   loadingMoreMessages.value = true
 
   try {
-    const response = await api.listChannelMessages(selectedChannelId.value, {
+    const response = await api.listChannelMessages(channelId, {
       limit: PAGE_SIZE,
       cursor_created_at: nextCursorCreatedAt.value,
       cursor_id: nextCursorId.value,
@@ -104,13 +155,26 @@ watch(selectedChannelId, async (newId) => {
   selectedChannel.value = getChannelById(newId)
   messages.value = []
   updatePaginationState(undefined, undefined)
+  activeMessageId.value = null
 
   if (!newId) {
     return
   }
 
   await loadInitialMessages(newId)
+
+  if (targetMessageId.value) {
+    await revealTargetMessage(newId, targetMessageId.value)
+  }
 }, { immediate: true })
+
+watch(targetMessageId, async (messageId) => {
+  if (!messageId || !selectedChannelId.value || loadingMessages.value) {
+    return
+  }
+
+  await revealTargetMessage(selectedChannelId.value, messageId)
+})
 </script>
 
 <template>
@@ -155,6 +219,8 @@ watch(selectedChannelId, async (newId) => {
         <div
           v-for="msg in messages"
           :key="msg.id"
+          :data-message-id="msg.id"
+          :class="{ 'is-target-message': activeMessageId === msg.id }"
           class="group grid grid-cols-[44px_minmax(0,1fr)] gap-4 rounded-2xl px-3 py-3 transition hover:bg-white/[0.03]"
         >
           <div class="flex h-11 w-11 items-center justify-center rounded-full bg-linear-to-br from-[#5865f2] to-[#8892ff] text-sm font-bold text-white">
