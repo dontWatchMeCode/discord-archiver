@@ -210,6 +210,16 @@ FROM channels
 WHERE (sqlc.narg('guild_id') IS NULL OR guild_id = sqlc.narg('guild_id'))
 ORDER BY COALESCE(name, id), id;
 
+-- name: GetChannelByID :one
+SELECT id, guild_id, name, type, topic, updated_at
+FROM channels
+WHERE id = ?;
+
+-- name: GetGuildByID :one
+SELECT id, name, icon_url, updated_at
+FROM guilds
+WHERE id = ?;
+
 -- name: GetMessageByID :one
 SELECT
     m.id,

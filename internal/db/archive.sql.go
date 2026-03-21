@@ -130,6 +130,44 @@ func (q *Queries) GetAttachmentsByMessageIDs(ctx context.Context, messageIds []s
 	return items, nil
 }
 
+const getChannelByID = `-- name: GetChannelByID :one
+SELECT id, guild_id, name, type, topic, updated_at
+FROM channels
+WHERE id = ?
+`
+
+func (q *Queries) GetChannelByID(ctx context.Context, id string) (Channel, error) {
+	row := q.db.QueryRowContext(ctx, getChannelByID, id)
+	var i Channel
+	err := row.Scan(
+		&i.ID,
+		&i.GuildID,
+		&i.Name,
+		&i.Type,
+		&i.Topic,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getGuildByID = `-- name: GetGuildByID :one
+SELECT id, name, icon_url, updated_at
+FROM guilds
+WHERE id = ?
+`
+
+func (q *Queries) GetGuildByID(ctx context.Context, id string) (Guild, error) {
+	row := q.db.QueryRowContext(ctx, getGuildByID, id)
+	var i Guild
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.IconUrl,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getLatestMessageVersion = `-- name: GetLatestMessageVersion :one
 SELECT id, message_id, observed_at, edited_timestamp, content, raw_json
 FROM message_versions

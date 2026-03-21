@@ -74,6 +74,10 @@ type listMessagesInput struct {
 	CursorID        string `query:"cursor_id" doc:"Message ID cursor for pagination. Get from next_cursor_id of previous response."`
 }
 
+type getMessageInput struct {
+	MessageID string `path:"message_id" doc:"Discord message ID."`
+}
+
 type authorSummary struct {
 	ID         string  `json:"id"`
 	Username   *string `json:"username,omitempty"`
@@ -115,6 +119,14 @@ type listMessagesResponse struct {
 		Messages            []messageSummary `json:"messages"`
 		NextCursorCreatedAt *string          `json:"next_cursor_created_at,omitempty" doc:"Cursor timestamp for the next page. Omitted if no more results."`
 		NextCursorID        *string          `json:"next_cursor_id,omitempty" doc:"Cursor message ID for the next page. Omitted if no more results."`
+	} `json:"body"`
+}
+
+type messageDetailResponse struct {
+	Body struct {
+		Message messageSummary `json:"message"`
+		Channel channelSummary `json:"channel"`
+		Guild   *guildSummary  `json:"guild,omitempty" doc:"Guild context for the message when the channel belongs to a guild."`
 	} `json:"body"`
 }
 
@@ -176,6 +188,15 @@ func NewHandler(logger *slog.Logger, store *archive.Archive) http.Handler {
 		Tags:        []string{"Messages"},
 	}, service.listMessages)
 
+	huma.Register(api, huma.Operation{
+		OperationID: "get-message",
+		Method:      http.MethodGet,
+		Path:        "/messages/{message_id}",
+		Summary:     "Get a single message with context",
+		Errors:      []int{http.StatusNotFound},
+		Tags:        []string{"Messages"},
+	}, service.getMessage)
+
 	mux.Handle("/", http.RedirectHandler("/docs", http.StatusFound))
 	return mux
 }
@@ -199,6 +220,19 @@ func (s *Server) Shutdown(ctx context.Context) error {
 type service struct {
 	logger *slog.Logger
 	store  *archive.Archive
+}
+
+type messageRecord struct {
+	ID              string
+	ChannelID       string
+	GuildID         sql.NullString
+	AuthorID        sql.NullString
+	CreatedAt       string
+	FirstSeenAt     string
+	LastSeenAt      string
+	DeletedAt       sql.NullString
+	Content         string
+	EditedTimestamp sql.NullString
 }
 
 func (s *service) health(_ context.Context, _ *struct{}) (*healthResponse, error) {
@@ -298,95 +332,30 @@ func (s *service) listMessages(ctx context.Context, input *listMessagesInput) (*
 		rows = rows[:limit]
 	}
 
-	authorIDs := make([]string, 0)
-	authorIDSet := make(map[string]bool)
+	records := make([]messageRecord, 0, len(rows))
 	for _, row := range rows {
-		if row.AuthorID.Valid && !authorIDSet[row.AuthorID.String] {
-			authorIDSet[row.AuthorID.String] = true
-			authorIDs = append(authorIDs, row.AuthorID.String)
-		}
-	}
-
-	messageIDs := make([]string, len(rows))
-	for i, row := range rows {
-		messageIDs[i] = row.ID
-	}
-
-	var authors []db.User
-	if len(authorIDs) > 0 {
-		authors, err = s.store.Queries.GetUsersByIDs(ctx, authorIDs)
-		if err != nil {
-			s.logger.Error("get authors", "error", err)
-			return nil, huma.Error500InternalServerError("get message authors")
-		}
-	}
-
-	attachments, err := s.store.Queries.GetAttachmentsByMessageIDs(ctx, messageIDs)
-	if err != nil {
-		s.logger.Error("get attachments", "error", err)
-		return nil, huma.Error500InternalServerError("get message attachments")
-	}
-
-	authorMap := make(map[string]db.User)
-	for _, a := range authors {
-		authorMap[a.ID] = a
-	}
-
-	attachmentMap := make(map[string][]db.Attachment)
-	for _, a := range attachments {
-		attachmentMap[a.MessageID] = append(attachmentMap[a.MessageID], a)
-	}
-
-	items := make([]messageSummary, 0, len(rows))
-	for _, row := range rows {
-		msg := messageSummary{
+		records = append(records, messageRecord{
 			ID:              row.ID,
 			ChannelID:       row.ChannelID,
-			GuildID:         nullableString(row.GuildID),
-			AuthorID:        nullableString(row.AuthorID),
+			GuildID:         row.GuildID,
+			AuthorID:        row.AuthorID,
 			CreatedAt:       row.CreatedAt,
 			FirstSeenAt:     row.FirstSeenAt,
 			LastSeenAt:      row.LastSeenAt,
-			DeletedAt:       nullableString(row.DeletedAt),
+			DeletedAt:       row.DeletedAt,
 			Content:         row.Content,
-			EditedTimestamp: nullableString(row.EditedTimestamp),
-			Attachments:     []attachmentSummary{},
-		}
+			EditedTimestamp: row.EditedTimestamp,
+		})
+	}
 
-		if row.AuthorID.Valid {
-			if author, ok := authorMap[row.AuthorID.String]; ok {
-				msg.Author = &authorSummary{
-					ID:         author.ID,
-					Username:   nullableString(author.Username),
-					GlobalName: nullableString(author.GlobalName),
-					AvatarURL:  nullableString(author.AvatarUrl),
-					IsBot:      author.IsBot != 0,
-				}
-			}
-		}
+	authorMap, attachmentMap, err := s.loadMessageRelations(ctx, records)
+	if err != nil {
+		return nil, err
+	}
 
-		if msgAtts, ok := attachmentMap[row.ID]; ok {
-			for _, a := range msgAtts {
-				att := attachmentSummary{
-					ID:                  a.ID,
-					URL:                 a.Url,
-					CanonicalURL:        a.CanonicalUrl,
-					ProxyURL:            nullableString(a.ProxyUrl),
-					Filename:            nullableString(a.Filename),
-					ContentType:         nullableString(a.ContentType),
-					SHA256:              nullableString(a.Sha256),
-					DownloadedAt:        nullableString(a.DownloadedAt),
-					DownloadAttemptedAt: nullableString(a.DownloadAttemptedAt),
-				}
-				if a.Sha256.Valid && a.Sha256.String != "" {
-					localPath := attachmentLocalPath(a.Sha256.String)
-					att.LocalPath = &localPath
-				}
-				msg.Attachments = append(msg.Attachments, att)
-			}
-		}
-
-		items = append(items, msg)
+	items := make([]messageSummary, 0, len(rows))
+	for _, record := range records {
+		items = append(items, hydrateMessageSummary(record, authorMap, attachmentMap))
 	}
 
 	out := &listMessagesResponse{}
@@ -397,6 +366,160 @@ func (s *service) listMessages(ctx context.Context, input *listMessagesInput) (*
 		out.Body.NextCursorID = &last.ID
 	}
 	return out, nil
+}
+
+func (s *service) getMessage(ctx context.Context, input *getMessageInput) (*messageDetailResponse, error) {
+	row, err := s.store.Queries.GetMessageByID(ctx, input.MessageID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, huma.Error404NotFound(fmt.Sprintf("message %s not found", input.MessageID))
+		}
+		s.logger.Error("get message", "error", err, "message_id", input.MessageID)
+		return nil, huma.Error500InternalServerError(fmt.Sprintf("get message %s", input.MessageID))
+	}
+
+	record := messageRecord{
+		ID:              row.ID,
+		ChannelID:       row.ChannelID,
+		GuildID:         row.GuildID,
+		AuthorID:        row.AuthorID,
+		CreatedAt:       row.CreatedAt,
+		FirstSeenAt:     row.FirstSeenAt,
+		LastSeenAt:      row.LastSeenAt,
+		DeletedAt:       row.DeletedAt,
+		Content:         row.Content,
+		EditedTimestamp: row.EditedTimestamp,
+	}
+
+	authorMap, attachmentMap, err := s.loadMessageRelations(ctx, []messageRecord{record})
+	if err != nil {
+		return nil, err
+	}
+
+	channel, err := s.store.Queries.GetChannelByID(ctx, record.ChannelID)
+	if err != nil {
+		s.logger.Error("get channel", "error", err, "channel_id", record.ChannelID, "message_id", input.MessageID)
+		return nil, huma.Error500InternalServerError("get message channel context")
+	}
+
+	out := &messageDetailResponse{}
+	out.Body.Message = hydrateMessageSummary(record, authorMap, attachmentMap)
+	out.Body.Channel = channelSummary{
+		ID:        channel.ID,
+		GuildID:   nullableString(channel.GuildID),
+		Name:      nullableString(channel.Name),
+		Type:      nullableInt64(channel.Type),
+		Topic:     nullableString(channel.Topic),
+		UpdatedAt: channel.UpdatedAt,
+	}
+
+	if channel.GuildID.Valid {
+		guild, err := s.store.Queries.GetGuildByID(ctx, channel.GuildID.String)
+		if err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				s.logger.Error("get guild", "error", err, "guild_id", channel.GuildID.String, "message_id", input.MessageID)
+				return nil, huma.Error500InternalServerError("get message guild context")
+			}
+		} else {
+			out.Body.Guild = &guildSummary{
+				ID:        guild.ID,
+				Name:      nullableString(guild.Name),
+				IconURL:   nullableString(guild.IconUrl),
+				UpdatedAt: guild.UpdatedAt,
+			}
+		}
+	}
+
+	return out, nil
+}
+
+func (s *service) loadMessageRelations(ctx context.Context, records []messageRecord) (map[string]db.User, map[string][]db.Attachment, error) {
+	authorIDs := make([]string, 0)
+	authorIDSet := make(map[string]bool)
+	messageIDs := make([]string, 0, len(records))
+	for _, record := range records {
+		messageIDs = append(messageIDs, record.ID)
+		if record.AuthorID.Valid && !authorIDSet[record.AuthorID.String] {
+			authorIDSet[record.AuthorID.String] = true
+			authorIDs = append(authorIDs, record.AuthorID.String)
+		}
+	}
+
+	authorMap := make(map[string]db.User)
+	if len(authorIDs) > 0 {
+		authors, err := s.store.Queries.GetUsersByIDs(ctx, authorIDs)
+		if err != nil {
+			s.logger.Error("get authors", "error", err)
+			return nil, nil, huma.Error500InternalServerError("get message authors")
+		}
+		for _, author := range authors {
+			authorMap[author.ID] = author
+		}
+	}
+
+	attachments, err := s.store.Queries.GetAttachmentsByMessageIDs(ctx, messageIDs)
+	if err != nil {
+		s.logger.Error("get attachments", "error", err)
+		return nil, nil, huma.Error500InternalServerError("get message attachments")
+	}
+
+	attachmentMap := make(map[string][]db.Attachment)
+	for _, attachment := range attachments {
+		attachmentMap[attachment.MessageID] = append(attachmentMap[attachment.MessageID], attachment)
+	}
+
+	return authorMap, attachmentMap, nil
+}
+
+func hydrateMessageSummary(record messageRecord, authorMap map[string]db.User, attachmentMap map[string][]db.Attachment) messageSummary {
+	msg := messageSummary{
+		ID:              record.ID,
+		ChannelID:       record.ChannelID,
+		GuildID:         nullableString(record.GuildID),
+		AuthorID:        nullableString(record.AuthorID),
+		CreatedAt:       record.CreatedAt,
+		FirstSeenAt:     record.FirstSeenAt,
+		LastSeenAt:      record.LastSeenAt,
+		DeletedAt:       nullableString(record.DeletedAt),
+		Content:         record.Content,
+		EditedTimestamp: nullableString(record.EditedTimestamp),
+		Attachments:     []attachmentSummary{},
+	}
+
+	if record.AuthorID.Valid {
+		if author, ok := authorMap[record.AuthorID.String]; ok {
+			msg.Author = &authorSummary{
+				ID:         author.ID,
+				Username:   nullableString(author.Username),
+				GlobalName: nullableString(author.GlobalName),
+				AvatarURL:  nullableString(author.AvatarUrl),
+				IsBot:      author.IsBot != 0,
+			}
+		}
+	}
+
+	if msgAtts, ok := attachmentMap[record.ID]; ok {
+		for _, a := range msgAtts {
+			att := attachmentSummary{
+				ID:                  a.ID,
+				URL:                 a.Url,
+				CanonicalURL:        a.CanonicalUrl,
+				ProxyURL:            nullableString(a.ProxyUrl),
+				Filename:            nullableString(a.Filename),
+				ContentType:         nullableString(a.ContentType),
+				SHA256:              nullableString(a.Sha256),
+				DownloadedAt:        nullableString(a.DownloadedAt),
+				DownloadAttemptedAt: nullableString(a.DownloadAttemptedAt),
+			}
+			if a.Sha256.Valid && a.Sha256.String != "" {
+				localPath := attachmentLocalPath(a.Sha256.String)
+				att.LocalPath = &localPath
+			}
+			msg.Attachments = append(msg.Attachments, att)
+		}
+	}
+
+	return msg
 }
 
 func nullableString(value sql.NullString) *string {

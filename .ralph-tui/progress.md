@@ -8,6 +8,7 @@ after each iteration and it's included in prompts for context.
 *Add reusable patterns discovered during development here.*
 
 - API response enrichment pattern: query primary rows first, bulk-load related records by collected IDs, build maps keyed by ID, then hydrate nested response fields so clients do not need extra joins.
+- Huma OpenAPI error-doc pattern: when a handler can return a known non-200 status such as 404, declare it in `huma.Operation.Errors` so `/openapi.json` documents the response instead of only relying on runtime error returns.
 
 ---
 
@@ -19,4 +20,14 @@ after each iteration and it's included in prompts for context.
   - Message list handlers already follow a reusable enrichment flow: fetch base message rows, then bulk-load authors and attachments and map them back onto each message.
   - Attachment blobs are stored under the media root as `sha256/<first-two-hex>/<full-sha256>`, so API payloads should expose that derived relative path instead of inventing a flat blob path.
   - The Huma-generated OpenAPI document is easy to verify by checking for response field names in `/openapi.json` alongside the docs UI HTML at `/docs`.
+---
+
+## 2026-03-21 - US-005
+- Implemented `GET /messages/{message_id}` to return one message with its latest content snapshot, enriched author/attachment data, and channel/guild context, with a clear 404 when the message is missing.
+- Extended SQL read queries for channel/guild lookups, reused message enrichment helpers across list/detail handlers, and expanded API tests to cover the new endpoint plus OpenAPI/docs verification.
+- Files changed: `.ralph-tui/progress.md`, `db/query/archive.sql`, `internal/api/server.go`, `internal/api/server_test.go`, `internal/db/archive.sql.go`, `internal/db/querier.go`
+- **Learnings:**
+  - The list-message enrichment flow generalizes cleanly to single-message detail if the base row is normalized into a shared internal record shape before hydrating related data.
+  - Huma will return runtime 404 errors correctly, but the generated OpenAPI needs `huma.Operation.Errors` populated to advertise that non-200 response in `/openapi.json`.
+  - Verifying docs end-to-end is straightforward by starting the API, checking `/docs` for the Stoplight UI markup, and asserting the concrete path/response entries in `/openapi.json`.
 ---

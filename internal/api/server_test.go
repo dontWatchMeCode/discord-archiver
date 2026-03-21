@@ -109,6 +109,40 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected local path sha256/ab/abc123, got %v", att.LocalPath)
 	}
 
+	detailResp := readJSON[tMessageDetailResponse](t, server.URL+"/messages/message-2")
+	if detailResp.Message.ID != "message-2" {
+		t.Fatalf("expected detail message ID message-2, got %q", detailResp.Message.ID)
+	}
+	if detailResp.Message.Content != "newest message" {
+		t.Fatalf("expected detail latest content, got %q", detailResp.Message.Content)
+	}
+	if detailResp.Message.Author == nil || detailResp.Message.Author.ID != "user-1" {
+		t.Fatalf("expected detail author user-1, got %+v", detailResp.Message.Author)
+	}
+	if len(detailResp.Message.Attachments) != 1 {
+		t.Fatalf("expected 1 detail attachment, got %d", len(detailResp.Message.Attachments))
+	}
+	if detailResp.Channel.ID != "channel-1" {
+		t.Fatalf("expected detail channel channel-1, got %q", detailResp.Channel.ID)
+	}
+	if detailResp.Channel.Name == nil || *detailResp.Channel.Name != "general" {
+		t.Fatalf("expected detail channel name general, got %v", detailResp.Channel.Name)
+	}
+	if detailResp.Guild == nil || detailResp.Guild.ID != "guild-1" {
+		t.Fatalf("expected detail guild guild-1, got %+v", detailResp.Guild)
+	}
+	if detailResp.Guild.Name == nil || *detailResp.Guild.Name != "Guild One" {
+		t.Fatalf("expected detail guild name Guild One, got %v", detailResp.Guild.Name)
+	}
+
+	notFoundResp, notFoundBody := readErrorJSON(t, server.URL+"/messages/missing-message")
+	if notFoundResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing message, got %d", notFoundResp.StatusCode)
+	}
+	if !strings.Contains(notFoundBody, "message missing-message not found") {
+		t.Fatalf("expected clear not found message, got %s", notFoundBody)
+	}
+
 	page2URL := server.URL + "/channels/channel-1/messages?limit=1&cursor_created_at=" + *messagesResp.NextCursorCreatedAt + "&cursor_id=" + *messagesResp.NextCursorID
 	page2Resp := readJSON[tListMessagesResponse](t, page2URL)
 	if len(page2Resp.Messages) != 1 {
@@ -173,9 +207,12 @@ func TestArchiveAPIDocs(t *testing.T) {
 		"/guilds",
 		"/channels",
 		"/channels/{channel_id}/messages",
+		"/messages/{message_id}",
 		"GuildSummary",
 		"ChannelSummary",
 		"MessageSummary",
+		"MessageDetailResponseBody",
+		"get-message",
 		"author",
 		"attachments",
 		"avatar_url",
@@ -196,7 +233,8 @@ type tGuildSummary struct {
 }
 
 type tChannelSummary struct {
-	ID string `json:"id"`
+	ID   string  `json:"id"`
+	Name *string `json:"name,omitempty"`
 }
 
 type tAuthorSummary struct {
@@ -233,6 +271,17 @@ type tListMessagesResponse struct {
 	NextCursorID        *string           `json:"next_cursor_id"`
 }
 
+type tMessageDetailResponse struct {
+	Message tMessageSummary `json:"message"`
+	Channel tChannelSummary `json:"channel"`
+	Guild   *tGuildContext  `json:"guild,omitempty"`
+}
+
+type tGuildContext struct {
+	ID   string  `json:"id"`
+	Name *string `json:"name,omitempty"`
+}
+
 type tStatsResponse struct {
 	MessageCount int64 `json:"message_count"`
 }
@@ -255,6 +304,21 @@ func readJSON[T any](t *testing.T, url string) T {
 		t.Fatalf("decode %s: %v", url, err)
 	}
 	return out
+}
+
+func readErrorJSON(t *testing.T, url string) (*http.Response, string) {
+	t.Helper()
+
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatalf("get %s: %v", url, err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read %s: %v", url, err)
+	}
+	return resp, string(body)
 }
 
 func newTestArchive(t *testing.T) *archive.Archive {

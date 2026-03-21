@@ -3,10 +3,10 @@
   "sessionId": "7af85d21-4398-4f39-b34e-0b86456ae7ae",
   "status": "running",
   "startedAt": "2026-03-21T16:37:54.142Z",
-  "updatedAt": "2026-03-21T16:41:13.465Z",
-  "currentIteration": 0,
+  "updatedAt": "2026-03-21T16:48:05.508Z",
+  "currentIteration": 1,
   "maxIterations": 10,
-  "tasksCompleted": 0,
+  "tasksCompleted": 1,
   "isPaused": false,
   "agentPlugin": "opencode",
   "model": "openai/gpt-5.4",
@@ -15,7 +15,18 @@
     "totalTasks": 0,
     "tasks": []
   },
-  "iterations": [],
+  "iterations": [
+    {
+      "iteration": 1,
+      "status": "completed",
+      "taskId": "US-004",
+      "taskTitle": "Include author and attachment data in message responses",
+      "taskCompleted": true,
+      "durationMs": 194920,
+      "startedAt": "2026-03-21T16:37:58.543Z",
+      "endedAt": "2026-03-21T16:41:13.463Z"
+    }
+  ],
   "skippedTaskIds": [],
   "cwd": "/home/me/Projects/discord-archiver",
   "activeTaskIds": [],
