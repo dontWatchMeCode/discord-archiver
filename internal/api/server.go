@@ -67,8 +67,10 @@ type listChannelsResponse struct {
 }
 
 type listMessagesInput struct {
-	ChannelID string `path:"channel_id" doc:"Discord channel ID."`
-	Limit     int    `query:"limit" doc:"Maximum number of messages to return. Defaults to 50 and caps at 200."`
+	ChannelID       string `path:"channel_id" doc:"Discord channel ID."`
+	Limit           int    `query:"limit" doc:"Maximum number of messages to return. Defaults to 50 and caps at 200."`
+	CursorCreatedAt string `query:"cursor_created_at" doc:"Timestamp cursor for pagination. Get from next_cursor_created_at of previous response."`
+	CursorID        string `query:"cursor_id" doc:"Message ID cursor for pagination. Get from next_cursor_id of previous response."`
 }
 
 type messageSummary struct {
@@ -85,7 +87,11 @@ type messageSummary struct {
 }
 
 type listMessagesResponse struct {
-	Body []messageSummary `json:"body"`
+	Body struct {
+		Messages            []messageSummary `json:"messages"`
+		NextCursorCreatedAt *string          `json:"next_cursor_created_at,omitempty" doc:"Cursor timestamp for the next page. Omitted if no more results."`
+		NextCursorID        *string          `json:"next_cursor_id,omitempty" doc:"Cursor message ID for the next page. Omitted if no more results."`
+	} `json:"body"`
 }
 
 func NewServer(listen string, logger *slog.Logger, store *archive.Archive) *Server {
@@ -245,13 +251,27 @@ func (s *service) listMessages(ctx context.Context, input *listMessagesInput) (*
 		limit = maxMessageLimit
 	}
 
-	rows, err := s.store.Queries.GetLatestMessagesByChannel(ctx, db.GetLatestMessagesByChannelParams{
-		ChannelID: input.ChannelID,
-		Limit:     int64(limit),
+	var cursorCreatedAt interface{}
+	var cursorID sql.NullString
+	if input.CursorCreatedAt != "" && input.CursorID != "" {
+		cursorCreatedAt = input.CursorCreatedAt
+		cursorID = sql.NullString{String: input.CursorID, Valid: true}
+	}
+
+	rows, err := s.store.Queries.ListMessagesByChannelPaginated(ctx, db.ListMessagesByChannelPaginatedParams{
+		ChannelID:       input.ChannelID,
+		CursorCreatedAt: cursorCreatedAt,
+		CursorID:        cursorID,
+		Limit:           int64(limit + 1),
 	})
 	if err != nil {
 		s.logger.Error("list messages", "error", err, "channel_id", input.ChannelID)
 		return nil, huma.Error500InternalServerError(fmt.Sprintf("list messages for channel %s", input.ChannelID))
+	}
+
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
 	}
 
 	items := make([]messageSummary, 0, len(rows))
@@ -270,7 +290,14 @@ func (s *service) listMessages(ctx context.Context, input *listMessagesInput) (*
 		})
 	}
 
-	return &listMessagesResponse{Body: items}, nil
+	out := &listMessagesResponse{}
+	out.Body.Messages = items
+	if hasMore && len(items) > 0 {
+		last := items[len(items)-1]
+		out.Body.NextCursorCreatedAt = &last.CreatedAt
+		out.Body.NextCursorID = &last.ID
+	}
+	return out, nil
 }
 
 func nullableString(value sql.NullString) *string {

@@ -5,36 +5,34 @@ after each iteration and it's included in prompts for context.
 
 ## Codebase Patterns (Study These First)
 
-- **sqlc parameter naming**: Use `sqlc.arg('name')` for required params and `sqlc.narg('name')` for nullable params in SQL queries. This generates proper Go types instead of `interface{}`.
-- **Message version consistency**: All message queries join with `message_versions` using the same subquery pattern: `ORDER BY observed_at DESC, id DESC LIMIT 1` to get the latest version.
-- **Cursor-based pagination**: Use `(created_at, id)` tuple for stable ordering. Cursor params: `cursor_created_at` (nullable timestamp) and `cursor_id` (nullable string).
+- **Huma API Framework**: Uses `github.com/danielgtaylor/huma/v2` for REST API with automatic OpenAPI generation. Register endpoints with `huma.Register(api, huma.Operation{...}, handler)`. Input structs use `path:"id"` and `query:"param"` tags. Response structs use `json:"field"` tags.
+- **Cursor-based Pagination**: Uses `cursor_created_at` + `cursor_id` pair for deterministic pagination. SQL uses `WHERE (cursor IS NULL OR created_at < cursor OR (created_at = cursor AND id < cursor_id)) ORDER BY created_at DESC, id DESC`. API returns `next_cursor_*` fields only when more results exist.
+- **Nullable SQL Types**: Use `sql.NullString`, `sql.NullInt64` from `database/sql` package. Convert to pointer for JSON with helper like `nullableString(value sql.NullString) *string`.
+- **sqlc Generated Code**: SQL queries in `db/query/archive.sql` generate Go code in `internal/db/archive.sql.go`. Models in `internal/db/models.go`. Never edit generated files directly.
 
 ---
 
-## [2026-03-21] - US-002
-- Verified existing guild and channel navigation endpoints meet all acceptance criteria
-- Endpoints `/guilds` and `/channels` already implemented with proper OpenAPI documentation
-- Response schemas include all required fields: id, name, icon_url for guilds; id, guild_id, name, type, topic for channels
-- **Files reviewed:**
-  - internal/api/server.go (existing handlers)
-  - db/query/archive.sql (existing ListGuilds, ListChannels queries)
-- **Learnings:**
-  - Huma framework auto-generates OpenAPI schemas from Go struct types
-  - Endpoints were already functional from US-007 implementation
----
-
-## [2026-03-21] - US-007
-- Added SQL queries for API read operations: ListGuilds, ListChannels, GetMessageByID, ListMessagesByChannelPaginated, SearchMessages
-- Regenerated sqlc output in internal/db/
-- Updated server.go to use sqlc queries instead of raw SQL for listGuilds and listChannels
-- **Files changed:**
-  - db/query/archive.sql (added new queries)
-  - internal/db/archive.sql.go (regenerated)
-  - internal/db/querier.go (regenerated)
-  - internal/api/server.go (refactored handlers)
-- **Learnings:**
-  - sqlc generates `interface{}` types when using positional params (`?`) multiple times in the same query
-  - Use `sqlc.arg()` / `sqlc.narg()` for proper type inference
-  - SQLite's `?1` syntax allows reusing the same parameter value
+## [2026-03-21] - US-003
+- **Status**: Already implemented and verified
+- **What was verified**: Paginated channel message history endpoint at `GET /channels/{channel_id}/messages`
+- **Files reviewed**: 
+  - `internal/api/server.go` - API handler with cursor-based pagination
+  - `internal/db/archive.sql.go` - SQL query `ListMessagesByChannelPaginated`
+  - `internal/api/server_test.go` - Tests for pagination and OpenAPI docs
+- **Acceptance Criteria Met**:
+  - Read-only endpoint for channel-scoped message history ✅
+  - Cursor-based pagination (not page numbers) ✅
+  - Response includes `next_cursor_created_at` and `next_cursor_id` ✅
+  - Message includes id, channel_id, guild_id, created_at, deleted_at, content, edited_timestamp ✅
+  - Reverse-chronological order with stable tiebreaker (`ORDER BY created_at DESC, id DESC`) ✅
+  - Uses latest message_versions row via subquery ✅
+  - Documented in generated OpenAPI docs ✅
+  - `go test ./...` passes ✅
+  - `make nilaway` passes ✅
+  - OpenAPI docs verified via `TestArchiveAPIDocs` test ✅
+- **Learnings**:
+  - Huma auto-generates OpenAPI specs from Go struct tags
+  - Pagination uses N+1 query pattern (fetch limit+1 to detect hasMore)
+  - Message content comes from latest `message_versions` row, not messages table
 ---
 

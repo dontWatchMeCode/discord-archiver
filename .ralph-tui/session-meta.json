@@ -1,13 +1,13 @@
 {
-  "id": "f62f9302-ece9-4b91-ad7e-163de77257f2",
+  "id": "fa54d33d-8d21-4b5b-9b68-582d8b4a9c2d",
   "status": "running",
-  "startedAt": "2026-03-21T15:53:03.792Z",
-  "updatedAt": "2026-03-21T15:57:25.123Z",
+  "startedAt": "2026-03-21T16:17:16.968Z",
+  "updatedAt": "2026-03-21T16:17:16.968Z",
   "agentPlugin": "opencode",
   "trackerPlugin": "json",
-  "currentIteration": 1,
+  "currentIteration": 0,
   "maxIterations": 10,
   "totalTasks": 0,
-  "tasksCompleted": 1,
+  "tasksCompleted": 0,
   "cwd": "/home/me/Projects/discord-archiver"
 }

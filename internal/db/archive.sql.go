@@ -479,10 +479,14 @@ JOIN message_versions mv ON mv.id = (
     ORDER BY observed_at DESC, id DESC
     LIMIT 1
 )
-WHERE m.channel_id = ?
-  AND (?3 IS NULL OR m.created_at < ?3 OR (m.created_at = ?3 AND m.id < ?4))
+WHERE m.channel_id = ?1
+  AND (
+    ?2 IS NULL
+    OR m.created_at < ?2
+    OR (m.created_at = ?2 AND m.id < ?3)
+  )
 ORDER BY m.created_at DESC, m.id DESC
-LIMIT ?
+LIMIT ?4
 `
 
 type ListMessagesByChannelPaginatedParams struct {

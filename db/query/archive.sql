@@ -252,10 +252,14 @@ JOIN message_versions mv ON mv.id = (
     ORDER BY observed_at DESC, id DESC
     LIMIT 1
 )
-WHERE m.channel_id = ?
-  AND (sqlc.narg('cursor_created_at') IS NULL OR m.created_at < sqlc.narg('cursor_created_at') OR (m.created_at = sqlc.narg('cursor_created_at') AND m.id < sqlc.narg('cursor_id')))
+WHERE m.channel_id = sqlc.arg('channel_id')
+  AND (
+    sqlc.narg('cursor_created_at') IS NULL
+    OR m.created_at < sqlc.narg('cursor_created_at')
+    OR (m.created_at = sqlc.narg('cursor_created_at') AND m.id < sqlc.narg('cursor_id'))
+  )
 ORDER BY m.created_at DESC, m.id DESC
-LIMIT ?;
+LIMIT sqlc.arg('limit');
 
 -- name: SearchMessages :many
 SELECT

@@ -40,15 +40,30 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected channel ID channel-1, got %q", channelsResp[0].ID)
 	}
 
-	messagesResp := readJSON[[]tMessageSummary](t, server.URL+"/channels/channel-1/messages?limit=1")
-	if len(messagesResp) != 1 {
-		t.Fatalf("expected 1 message, got %d", len(messagesResp))
+	messagesResp := readJSON[tListMessagesResponse](t, server.URL+"/channels/channel-1/messages?limit=1")
+	if len(messagesResp.Messages) != 1 {
+		t.Fatalf("expected 1 message, got %d", len(messagesResp.Messages))
 	}
-	if messagesResp[0].ID != "message-2" {
-		t.Fatalf("expected newest message first, got %q", messagesResp[0].ID)
+	if messagesResp.Messages[0].ID != "message-2" {
+		t.Fatalf("expected newest message first, got %q", messagesResp.Messages[0].ID)
 	}
-	if messagesResp[0].Content != "newest message" {
-		t.Fatalf("expected latest content, got %q", messagesResp[0].Content)
+	if messagesResp.Messages[0].Content != "newest message" {
+		t.Fatalf("expected latest content, got %q", messagesResp.Messages[0].Content)
+	}
+	if messagesResp.NextCursorCreatedAt == nil || messagesResp.NextCursorID == nil {
+		t.Fatalf("expected pagination cursors when more results available")
+	}
+
+	page2URL := server.URL + "/channels/channel-1/messages?limit=1&cursor_created_at=" + *messagesResp.NextCursorCreatedAt + "&cursor_id=" + *messagesResp.NextCursorID
+	page2Resp := readJSON[tListMessagesResponse](t, page2URL)
+	if len(page2Resp.Messages) != 1 {
+		t.Fatalf("expected 1 message on page 2, got %d", len(page2Resp.Messages))
+	}
+	if page2Resp.Messages[0].ID != "message-1" {
+		t.Fatalf("expected second message on page 2, got %q", page2Resp.Messages[0].ID)
+	}
+	if page2Resp.NextCursorCreatedAt != nil || page2Resp.NextCursorID != nil {
+		t.Fatalf("expected no pagination cursors when no more results")
 	}
 
 	statsResp := readJSON[tStatsResponse](t, server.URL+"/stats")
@@ -111,6 +126,12 @@ type tChannelSummary struct {
 type tMessageSummary struct {
 	ID      string `json:"id"`
 	Content string `json:"content"`
+}
+
+type tListMessagesResponse struct {
+	Messages            []tMessageSummary `json:"messages"`
+	NextCursorCreatedAt *string           `json:"next_cursor_created_at"`
+	NextCursorID        *string           `json:"next_cursor_id"`
 }
 
 type tStatsResponse struct {
