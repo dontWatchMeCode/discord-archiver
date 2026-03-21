@@ -29,6 +29,8 @@ export interface AttachmentSummary {
 }
 
 export interface AuthorSummary {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
   /** Resolved avatar URL when one is known. */
   avatar_url?: string;
   /** Global display name stored for the author. */
@@ -136,6 +138,11 @@ export interface MessageDetailResponseBody {
  */
 export type MessageSummaryAttachments = AttachmentSummary[] | null;
 
+/**
+ * Resolved users mentioned in the message content, in appearance order.
+ */
+export type MessageSummaryMentions = AuthorSummary[] | null;
+
 export interface MessageSummary {
   /** List of attachments for this message. */
   attachments: MessageSummaryAttachments;
@@ -162,7 +169,7 @@ export interface MessageSummary {
   /** When the archiver last observed the message. */
   last_seen_at: string;
   /** Resolved users mentioned in the message content, in appearance order. */
-  mentions?: AuthorSummary[];
+  mentions?: MessageSummaryMentions;
 }
 
 export interface SearchMessageResult {
@@ -220,6 +227,8 @@ cursor_created_at?: string;
 cursor_id?: string;
 };
 
+export type ListChannelRecipients200 = AuthorSummary[] | null;
+
 export type ListGuilds200 = GuildSummary[] | null;
 
 export type SearchMessagesParams = {
@@ -256,3 +265,4 @@ cursor_created_at?: string;
  */
 cursor_id?: string;
 };
+

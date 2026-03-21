@@ -12,8 +12,10 @@ import type {
 } from 'axios';
 
 import type {
+  AuthorSummary,
   HealthResponseBody,
   ListChannelMessagesParams,
+  ListChannelRecipients200,
   ListChannels200,
   ListChannelsParams,
   ListGuilds200,
@@ -54,6 +56,18 @@ const listChannelMessages = <TData = AxiosResponse<ListMessagesResponseBody>>(
       `/api/channels/${channelId}/messages`,{
     ...options,
         params: {...params, ...options?.params},}
+    );
+  }
+
+/**
+ * Returns known channel recipients when the archive captured DM recipient metadata.
+ * @summary List archived DM recipients for a channel
+ */
+const listChannelRecipients = <TData = AxiosResponse<ListChannelRecipients200>>(
+    channelId: string, options?: AxiosRequestConfig
+ ): Promise<TData> => {
+    return axios.default.get(
+      `/api/channels/${channelId}/recipients`,options
     );
   }
 
@@ -117,11 +131,24 @@ const getStats = <TData = AxiosResponse<StatsResponseBody>>(
     );
   }
 
-return {listChannels,listChannelMessages,listGuilds,health,searchMessages,getMessage,getStats}};
+/**
+ * @summary Get the archived current user
+ */
+const getCurrentUser = <TData = AxiosResponse<AuthorSummary>>(
+     options?: AxiosRequestConfig
+ ): Promise<TData> => {
+    return axios.default.get(
+      `/api/users/@me`,options
+    );
+  }
+
+return {listChannels,listChannelMessages,listChannelRecipients,listGuilds,health,searchMessages,getMessage,getStats,getCurrentUser}};
 export type ListChannelsResult = AxiosResponse<ListChannels200>
 export type ListChannelMessagesResult = AxiosResponse<ListMessagesResponseBody>
+export type ListChannelRecipientsResult = AxiosResponse<ListChannelRecipients200>
 export type ListGuildsResult = AxiosResponse<ListGuilds200>
 export type HealthResult = AxiosResponse<HealthResponseBody>
 export type SearchMessagesResult = AxiosResponse<SearchMessagesResponseBody>
 export type GetMessageResult = AxiosResponse<MessageDetailResponseBody>
 export type GetStatsResult = AxiosResponse<StatsResponseBody>
+export type GetCurrentUserResult = AxiosResponse<AuthorSummary>

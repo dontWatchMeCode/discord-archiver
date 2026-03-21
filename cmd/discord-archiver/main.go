@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -38,7 +39,7 @@ type mediaOptions struct {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintf(os.Stderr, "Usage: %s <command> [options]\n\nCommands:\n  proxy  Run MITM proxy\n  media  Download attachments\n  serve  Run proxy + media watcher + archive API\n  api    Run archive HTTP API\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "Usage: %s <command> [options]\n\nCommands:\n  proxy    Run MITM proxy\n  media    Download attachments\n  serve    Run proxy + media watcher + archive API\n  api      Run archive HTTP API\n  swagger  Generate OpenAPI/Swagger JSON\n", os.Args[0])
 		os.Exit(1)
 	}
 
@@ -52,10 +53,38 @@ func main() {
 		runServe(os.Args[2:])
 	case "api":
 		runAPI(os.Args[2:])
+	case "swagger":
+		runSwagger(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n", os.Args[1])
 		os.Exit(1)
 	}
+}
+
+func runSwagger(args []string) {
+	fs := flag.NewFlagSet("swagger", flag.ExitOnError)
+	output := fs.String("output", "openapi.json", "output path for generated OpenAPI JSON")
+	fs.Parse(args)
+
+	spec, err := json.MarshalIndent(api.OpenAPISpec(), "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "generate swagger: %v\n", err)
+		os.Exit(1)
+	}
+
+	if dir := filepath.Dir(*output); dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "create output directory: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
+	if err := os.WriteFile(*output, append(spec, '\n'), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "write swagger file: %v\n", err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("wrote OpenAPI spec to %s\n", *output)
 }
 
 func defaultDBPath() string {

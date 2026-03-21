@@ -32,7 +32,7 @@ bun run build
 # Preview production build
 bun run preview
 
-# Generate TypeScript API client from running Go API
+# Generate the OpenAPI file and TypeScript API client
 bun run generate:client
 ```
 
@@ -56,19 +56,16 @@ web/
 
 ## API Client Generation
 
-The frontend uses Orval to generate a typed TypeScript client from the Go API's OpenAPI spec.
-
-Prerequisites:
-1. The Go API must be running (default: `http://localhost:3001`)
-2. The OpenAPI spec must be available at `/api/openapi.json`
-
-> **Note**: The API URL can be configured in `orval.config.ts`. The Vite dev server proxy
-> in `vite.config.ts` should match the API port for local development.
+The frontend uses Orval to generate a typed TypeScript client from a locally generated
+OpenAPI file.
 
 Run generation:
 ```bash
 bun run generate:client
 ```
+
+This first runs `go run ../cmd/discord-archiver swagger --output ./openapi.json` and then
+regenerates the client from `openapi.json`.
 
 Generated code is committed to `src/shared/api/generated/`.
 

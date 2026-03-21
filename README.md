@@ -97,17 +97,16 @@ Access the development frontend at http://localhost:5173
 
 ### Regenerating the API Client
 
-The frontend uses Orval to generate a typed TypeScript client from the Go API's OpenAPI spec.
-
-**Prerequisites:**
-- The Go API must be running (see above)
-- OpenAPI spec available at `http://localhost:8888/api/openapi.json`
+The frontend uses Orval to generate a typed TypeScript client from a locally generated
+OpenAPI file.
 
 **Generate the client:**
 ```bash
 make frontend-generate
 # or: cd web && bun run generate:client
 ```
+
+This runs `go run ./cmd/discord-archiver swagger --output web/openapi.json` before Orval.
 
 Generated code is output to `web/src/shared/api/generated/` and should be committed to the repository.
 
@@ -121,7 +120,7 @@ make build
 ```
 
 This runs:
-1. `cd web && bun run build` - Typecheck and Vite build (outputs to `web/dist/`)
+1. `cd web && bun run build` - Generate OpenAPI/client, typecheck, and Vite build (outputs to `web/dist/`)
 2. `go build -o bin/discord-archiver ./cmd/discord-archiver` - Compile Go binary with embedded assets
 
 **2. Run the production binary:**
@@ -149,7 +148,7 @@ The following make targets are available:
 
 - `make frontend-build` - Build the Vue frontend (typecheck + Vite build)
 - `make frontend-typecheck` - Run TypeScript type checking on the frontend
-- `make frontend-generate` - Generate TypeScript API client from OpenAPI spec (requires running API)
+- `make frontend-generate` - Generate the OpenAPI file and TypeScript API client
 - `make frontend-dev` - Start the Vite development server
 
 ## Run NilAway
