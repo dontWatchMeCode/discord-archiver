@@ -20,7 +20,7 @@ This directory contains the Vue 3 frontend application for Discord Archiver.
 # Install dependencies
 bun install
 
-# Start development server (proxies /api to localhost:8080)
+# Start development server (proxies /api to localhost:3001)
 bun run dev
 
 # Type checking
@@ -59,8 +59,11 @@ web/
 The frontend uses Orval to generate a typed TypeScript client from the Go API's OpenAPI spec.
 
 Prerequisites:
-1. The Go API must be running at `http://localhost:8080`
+1. The Go API must be running (default: `http://localhost:3001`)
 2. The OpenAPI spec must be available at `/api/openapi.json`
+
+> **Note**: The API URL can be configured in `orval.config.ts`. The Vite dev server proxy
+> in `vite.config.ts` should match the API port for local development.
 
 Run generation:
 ```bash
