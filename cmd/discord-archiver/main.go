@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dontWatchMeCode/discord-archiver/internal/api"
 	"github.com/dontWatchMeCode/discord-archiver/internal/archive"
 	"github.com/dontWatchMeCode/discord-archiver/internal/certs"
 	"github.com/dontWatchMeCode/discord-archiver/internal/ingest"
@@ -37,7 +38,7 @@ type mediaOptions struct {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintf(os.Stderr, "Usage: %s <command> [options]\n\nCommands:\n  proxy  Run MITM proxy\n  media  Download attachments\n  serve  Run proxy + media watcher\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "Usage: %s <command> [options]\n\nCommands:\n  proxy  Run MITM proxy\n  media  Download attachments\n  serve  Run proxy + media watcher\n  api    Run archive HTTP API\n", os.Args[0])
 		os.Exit(1)
 	}
 
@@ -49,6 +50,8 @@ func main() {
 		runMedia(os.Args[2:])
 	case "serve":
 		runServe(os.Args[2:])
+	case "api":
+		runAPI(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n", os.Args[1])
 		os.Exit(1)
@@ -321,5 +324,36 @@ func runWatch(ctx context.Context, logger *slog.Logger, fetcher *media.Fetcher, 
 		case <-time.After(interval):
 			continue
 		}
+	}
+}
+
+func runAPI(args []string) {
+	fs := flag.NewFlagSet("api", flag.ExitOnError)
+	dbPath := fs.String("db", defaultDBPath(), "sqlite database path")
+	listen := fs.String("listen", "127.0.0.1:8888", "api listen address")
+	debug := fs.Bool("debug", false, "enable debug logging")
+	fs.Parse(args)
+
+	logger := newLogger(*debug)
+	store := openArchiveOrExit(logger, *dbPath)
+	defer store.Close()
+
+	server := api.NewServer(*listen, logger, store)
+
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer shutdownCancel()
+		if err := server.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Warn("api shutdown failed", "error", err)
+		}
+	}()
+
+	if err := server.ListenAndServe(); err != nil {
+		logger.Error("api stopped", "error", err)
+		os.Exit(1)
 	}
 }

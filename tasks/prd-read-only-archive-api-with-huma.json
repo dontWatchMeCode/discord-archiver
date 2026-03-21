@@ -1,0 +1,199 @@
+{
+  "name": "Read-Only Archive API with Huma and Auto-Generated Swagger",
+  "description": "Add a read-only Huma API on top of the existing SQLite/sqlc archive so clients can browse guilds, channels, messages, media, and search content with generated Swagger docs.",
+  "branchName": "ralph/read-only-archive-api-with-huma",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Add API server bootstrap with Huma",
+      "description": "As a developer, I want a dedicated API server entrypoint using `huma` so that the archive can be queried through a documented HTTP interface.",
+      "acceptanceCriteria": [
+        "Add `huma` as a dependency in `go.mod`",
+        "Introduce API server bootstrap code that opens the existing archive via `internal/archive`",
+        "Register API routes through `huma` so OpenAPI generation is automatic",
+        "Preserve the existing proxy/media commands in `cmd/discord-archiver/main.go`",
+        "Define how the API server is started from the CLI, either as a new command or as an explicit mode on an existing command",
+        "The API server starts without requiring schema changes unrelated to API support",
+        "go test ./... passes",
+        "make nilaway passes",
+        "Start the API server and verify the generated Swagger/OpenAPI docs render correctly in the docs UI",
+        "Verify the documented schemas and operations match the implemented handlers"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "",
+      "dependsOn": [],
+      "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-007",
+      "title": "Add repository query layer support for API reads",
+      "description": "As a developer, I want sqlc-backed read queries for the API so that handlers can retrieve archive data through explicit, testable data access methods.",
+      "acceptanceCriteria": [
+        "Add SQL queries for guild listing, channel listing, single-message detail, paginated channel history, and search",
+        "Regenerate sqlc output so new queries appear in `internal/db/archive.sql.go`, `internal/db/models.go`, and `internal/db/querier.go` as needed",
+        "Query shapes align with API response requirements without relying on raw SQL in handlers",
+        "Message-history and search queries handle the latest message version consistently",
+        "go test ./... passes",
+        "make nilaway passes",
+        "Start the API server and verify the generated Swagger/OpenAPI docs render correctly in the docs UI",
+        "Verify the documented schemas and operations match the implemented handlers"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-001"
+      ]
+    },
+    {
+      "id": "US-002",
+      "title": "Expose guild and channel navigation endpoints",
+      "description": "As an API consumer, I want to list guilds and channels so that I can build archive navigation from the stored data.",
+      "acceptanceCriteria": [
+        "Provide a read-only endpoint that returns guilds from the `guilds` table",
+        "Provide a read-only endpoint that returns channels, with support for filtering by `guild_id`",
+        "Guild responses include at least `id`, `name`, and `icon_url`",
+        "Channel responses include at least `id`, `guild_id`, `name`, `type`, and `topic`",
+        "Endpoints are documented in generated OpenAPI docs with explicit response schemas",
+        "go test ./... passes",
+        "make nilaway passes",
+        "Start the API server and verify the generated Swagger/OpenAPI docs render correctly in the docs UI",
+        "Verify the documented schemas and operations match the implemented handlers"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-001",
+        "US-007"
+      ]
+    },
+    {
+      "id": "US-003",
+      "title": "Expose paginated channel message history",
+      "description": "As an API consumer, I want paginated message history for a channel so that I can render long archives efficiently.",
+      "acceptanceCriteria": [
+        "Provide a read-only endpoint for channel-scoped message history",
+        "The endpoint uses cursor-based pagination rather than page-number pagination",
+        "The response includes cursors or pagination fields needed to continue browsing history",
+        "Each message item includes message identifiers, channel/guild identifiers, created timestamps, deletion state, latest content, and edited timestamp if present",
+        "The endpoint returns messages in deterministic reverse-chronological order by `created_at` with a stable tiebreaker",
+        "The endpoint uses the latest `message_versions` row per message for displayed content",
+        "The endpoint is documented in generated OpenAPI docs",
+        "go test ./... passes",
+        "make nilaway passes",
+        "Start the API server and verify the generated Swagger/OpenAPI docs render correctly in the docs UI",
+        "Verify the documented schemas and operations match the implemented handlers"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-001",
+        "US-007"
+      ]
+    },
+    {
+      "id": "US-004",
+      "title": "Include author and attachment data in message responses",
+      "description": "As an API consumer, I want message responses to include author and attachment/media data so that I can fully render archived messages.",
+      "acceptanceCriteria": [
+        "Message payloads include author data from `users` when `author_id` is present",
+        "Author data includes at least `id`, `username`, `global_name`, `avatar_url`, and `is_bot`",
+        "Message payloads include attachments from `attachments`",
+        "Each attachment includes at least `id`, `url`, `canonical_url`, `proxy_url`, `filename`, `content_type`, `sha256`, and download state fields when available",
+        "Attachment payloads include a client-consumable media URL or path strategy for archived blobs when the file has been downloaded",
+        "The client does not need to make undocumented joins across tables to render a message",
+        "go test ./... passes",
+        "make nilaway passes",
+        "Start the API server and verify the generated Swagger/OpenAPI docs render correctly in the docs UI",
+        "Verify the documented schemas and operations match the implemented handlers"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-003"
+      ]
+    },
+    {
+      "id": "US-005",
+      "title": "Expose single-message detail endpoint",
+      "description": "As an API consumer, I want to fetch a single message with its context so that I can support deep links and focused message views.",
+      "acceptanceCriteria": [
+        "Provide a read-only endpoint to retrieve a single message by message ID",
+        "The response includes the message, latest content version, author data, attachments, and channel/guild context",
+        "The endpoint returns a clear not-found response when the message does not exist",
+        "The endpoint is represented in generated OpenAPI docs",
+        "go test ./... passes",
+        "make nilaway passes",
+        "Start the API server and verify the generated Swagger/OpenAPI docs render correctly in the docs UI",
+        "Verify the documented schemas and operations match the implemented handlers"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-003",
+        "US-004"
+      ]
+    },
+    {
+      "id": "US-006",
+      "title": "Expose global message search endpoint",
+      "description": "As an API consumer, I want to search message content across the archive with basic filters so that I can find relevant conversations.",
+      "acceptanceCriteria": [
+        "Provide a read-only endpoint that searches message content across all archived messages",
+        "Search operates on the latest stored message content per message",
+        "Search supports filtering by `guild_id`",
+        "Search supports filtering by `channel_id`",
+        "Search supports filtering by date range based on message creation time",
+        "Search results are paginated",
+        "Search results include message data plus channel and guild context",
+        "Search query parameters and response schemas are documented in generated OpenAPI docs",
+        "go test ./... passes",
+        "make nilaway passes",
+        "Start the API server and verify the generated Swagger/OpenAPI docs render correctly in the docs UI",
+        "Verify the documented schemas and operations match the implemented handlers"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-001",
+        "US-007",
+        "US-004"
+      ]
+    },
+    {
+      "id": "US-008",
+      "title": "Generate and verify Swagger/OpenAPI docs",
+      "description": "As a developer, I want generated Swagger/OpenAPI docs so that API consumers can discover and integrate with the archive API quickly.",
+      "acceptanceCriteria": [
+        "OpenAPI output is generated from `huma` route and schema definitions",
+        "Swagger/OpenAPI docs include the guild, channel, message history, single-message, and search endpoints",
+        "Request parameters and response payloads are fully described in the generated spec",
+        "The docs UI renders correctly when the API server is running",
+        "The documented example shapes match the implemented API behavior",
+        "go test ./... passes",
+        "make nilaway passes",
+        "Start the API server and verify the generated Swagger/OpenAPI docs render correctly in the docs UI",
+        "Verify the documented schemas and operations match the implemented handlers"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-002",
+        "US-003",
+        "US-004",
+        "US-005",
+        "US-006"
+      ]
+    }
+  ],
+  "metadata": {
+    "updatedAt": "2026-03-21T15:44:41.760Z"
+  }
+}

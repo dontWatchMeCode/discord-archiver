@@ -1,0 +1,13 @@
+{
+  "id": "b11acac6-d836-4a75-9ece-be44d58d6608",
+  "status": "running",
+  "startedAt": "2026-03-21T15:41:49.134Z",
+  "updatedAt": "2026-03-21T15:42:03.830Z",
+  "agentPlugin": "opencode",
+  "trackerPlugin": "json",
+  "currentIteration": 0,
+  "maxIterations": 1,
+  "totalTasks": 0,
+  "tasksCompleted": 0,
+  "cwd": "/home/me/Projects/discord-archiver"
+}
