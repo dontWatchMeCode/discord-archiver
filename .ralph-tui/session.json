@@ -3,10 +3,10 @@
   "sessionId": "f62f9302-ece9-4b91-ad7e-163de77257f2",
   "status": "running",
   "startedAt": "2026-03-21T15:53:04.594Z",
-  "updatedAt": "2026-03-21T15:57:25.030Z",
-  "currentIteration": 0,
+  "updatedAt": "2026-03-21T15:58:35.939Z",
+  "currentIteration": 1,
   "maxIterations": 10,
-  "tasksCompleted": 0,
+  "tasksCompleted": 1,
   "isPaused": false,
   "agentPlugin": "opencode",
   "model": "zai-coding-plan/glm-5",
@@ -15,7 +15,18 @@
     "totalTasks": 0,
     "tasks": []
   },
-  "iterations": [],
+  "iterations": [
+    {
+      "iteration": 1,
+      "status": "completed",
+      "taskId": "US-007",
+      "taskTitle": "Add repository query layer support for API reads",
+      "taskCompleted": true,
+      "durationMs": 255144,
+      "startedAt": "2026-03-21T15:53:09.885Z",
+      "endedAt": "2026-03-21T15:57:25.029Z"
+    }
+  ],
   "skippedTaskIds": [],
   "cwd": "/home/me/Projects/discord-archiver",
   "activeTaskIds": [],

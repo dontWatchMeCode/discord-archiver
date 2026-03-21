@@ -11,6 +11,18 @@ after each iteration and it's included in prompts for context.
 
 ---
 
+## [2026-03-21] - US-002
+- Verified existing guild and channel navigation endpoints meet all acceptance criteria
+- Endpoints `/guilds` and `/channels` already implemented with proper OpenAPI documentation
+- Response schemas include all required fields: id, name, icon_url for guilds; id, guild_id, name, type, topic for channels
+- **Files reviewed:**
+  - internal/api/server.go (existing handlers)
+  - db/query/archive.sql (existing ListGuilds, ListChannels queries)
+- **Learnings:**
+  - Huma framework auto-generates OpenAPI schemas from Go struct types
+  - Endpoints were already functional from US-007 implementation
+---
+
 ## [2026-03-21] - US-007
 - Added SQL queries for API read operations: ListGuilds, ListChannels, GetMessageByID, ListMessagesByChannelPaginated, SearchMessages
 - Regenerated sqlc output in internal/db/
