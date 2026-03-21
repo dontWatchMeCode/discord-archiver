@@ -137,11 +137,12 @@
         "bun --cwd web run build passes"
       ],
       "priority": 6,
-      "passes": false,
+      "passes": true,
       "notes": "",
       "dependsOn": [
         "US-005"
-      ]
+      ],
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-007",
@@ -287,6 +288,6 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-03-21T19:56:26.819Z"
+    "updatedAt": "2026-03-21T19:58:48.307Z"
   }
 }
