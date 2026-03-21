@@ -55,6 +55,74 @@ certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n discord-archiver -i ~/.local/sha
 sqlc generate
 ```
 
+## Developer Workflow
+
+### Running the API and Frontend Together
+
+The application consists of a Go API server and a Vue frontend. During development, you run them separately:
+
+**1. Start the Go API server:**
+```bash
+go run ./cmd/discord-archiver api --listen :8888
+```
+
+The API server runs on port 8888 by default and serves:
+- REST API endpoints at `/api/*`
+- OpenAPI spec at `/api/openapi.json`
+- API documentation UI at `/api/docs`
+
+**2. In a separate terminal, start the frontend dev server:**
+```bash
+make frontend-dev
+# or: cd web && bun run dev
+```
+
+The Vite dev server runs on port 5173 and proxies `/api/*` requests to the Go API at `localhost:8888`.
+
+Access the development frontend at http://localhost:5173
+
+### Regenerating the API Client
+
+The frontend uses Orval to generate a typed TypeScript client from the Go API's OpenAPI spec.
+
+**Prerequisites:**
+- The Go API must be running (see above)
+- OpenAPI spec available at `http://localhost:8888/api/openapi.json`
+
+**Generate the client:**
+```bash
+make frontend-generate
+# or: cd web && bun run generate:client
+```
+
+Generated code is output to `web/src/shared/api/generated/` and should be committed to the repository.
+
+### Production Build
+
+Production builds embed the frontend assets directly into the Go binary for single-binary deployment:
+
+**1. Build the complete application:**
+```bash
+make build
+```
+
+This runs:
+1. `cd web && bun run build` - Typecheck and Vite build (outputs to `web/dist/`)
+2. `go build -o bin/discord-archiver ./cmd/discord-archiver` - Compile Go binary with embedded assets
+
+**2. Run the production binary:**
+```bash
+./bin/discord-archiver api --listen :8888
+```
+
+The binary serves the embedded frontend for all non-API routes, with SPA fallback to `index.html`.
+
+**How embedding works:**
+- `embed.go` uses `//go:embed web/dist` to embed the Vite build output
+- The `webembed` package provides `Assets()` and `HasAssets()` functions
+- The API server serves embedded assets for non-API routes when available
+- This allows graceful fallback when assets aren't embedded (dev without frontend build)
+
 ## Make Targets
 
 The following make targets are available:
