@@ -314,12 +314,7 @@ func (s *service) listGuilds(ctx context.Context, _ *struct{}) (*listGuildsRespo
 }
 
 func (s *service) listChannels(ctx context.Context, input *listChannelsInput) (*listChannelsResponse, error) {
-	var guildID interface{}
-	if input.GuildID != "" {
-		guildID = input.GuildID
-	}
-
-	channels, err := s.store.Queries.ListChannels(ctx, guildID)
+	channels, err := s.store.Queries.ListChannels(ctx, optionalStringParam(input.GuildID))
 	if err != nil {
 		s.logger.Error("list channels", "error", err, "guild_id", input.GuildID)
 		return nil, huma.Error500InternalServerError("list archived channels")
@@ -341,20 +336,8 @@ func (s *service) listChannels(ctx context.Context, input *listChannelsInput) (*
 }
 
 func (s *service) listMessages(ctx context.Context, input *listMessagesInput) (*listMessagesResponse, error) {
-	limit := input.Limit
-	if limit <= 0 {
-		limit = defaultMessageLimit
-	}
-	if limit > maxMessageLimit {
-		limit = maxMessageLimit
-	}
-
-	var cursorCreatedAt interface{}
-	var cursorID sql.NullString
-	if input.CursorCreatedAt != "" && input.CursorID != "" {
-		cursorCreatedAt = input.CursorCreatedAt
-		cursorID = sql.NullString{String: input.CursorID, Valid: true}
-	}
+	limit := normalizeMessageLimit(input.Limit)
+	cursorCreatedAt, cursorID := paginationCursor(input.CursorCreatedAt, input.CursorID)
 
 	rows, err := s.store.Queries.ListMessagesByChannelPaginated(ctx, db.ListMessagesByChannelPaginatedParams{
 		ChannelID:       input.ChannelID,
@@ -374,18 +357,7 @@ func (s *service) listMessages(ctx context.Context, input *listMessagesInput) (*
 
 	records := make([]messageRecord, 0, len(rows))
 	for _, row := range rows {
-		records = append(records, messageRecord{
-			ID:              row.ID,
-			ChannelID:       row.ChannelID,
-			GuildID:         row.GuildID,
-			AuthorID:        row.AuthorID,
-			CreatedAt:       row.CreatedAt,
-			FirstSeenAt:     row.FirstSeenAt,
-			LastSeenAt:      row.LastSeenAt,
-			DeletedAt:       row.DeletedAt,
-			Content:         row.Content,
-			EditedTimestamp: row.EditedTimestamp,
-		})
+		records = append(records, messageRecordFromChannelRow(row))
 	}
 
 	authorMap, attachmentMap, err := s.loadMessageRelations(ctx, records)
@@ -418,18 +390,7 @@ func (s *service) getMessage(ctx context.Context, input *getMessageInput) (*mess
 		return nil, huma.Error500InternalServerError(fmt.Sprintf("get message %s", input.MessageID))
 	}
 
-	record := messageRecord{
-		ID:              row.ID,
-		ChannelID:       row.ChannelID,
-		GuildID:         row.GuildID,
-		AuthorID:        row.AuthorID,
-		CreatedAt:       row.CreatedAt,
-		FirstSeenAt:     row.FirstSeenAt,
-		LastSeenAt:      row.LastSeenAt,
-		DeletedAt:       row.DeletedAt,
-		Content:         row.Content,
-		EditedTimestamp: row.EditedTimestamp,
-	}
+	record := messageRecordFromGetMessageRow(row)
 
 	authorMap, attachmentMap, err := s.loadMessageRelations(ctx, []messageRecord{record})
 	if err != nil {
@@ -468,47 +429,15 @@ func (s *service) searchMessages(ctx context.Context, input *searchMessagesInput
 		return nil, huma.Error400BadRequest("query must not be empty")
 	}
 
-	limit := input.Limit
-	if limit <= 0 {
-		limit = defaultMessageLimit
-	}
-	if limit > maxMessageLimit {
-		limit = maxMessageLimit
-	}
-
-	var guildID interface{}
-	if input.GuildID != "" {
-		guildID = input.GuildID
-	}
-
-	var channelID interface{}
-	if input.ChannelID != "" {
-		channelID = input.ChannelID
-	}
-
-	var createdAfter interface{}
-	if input.CreatedAfter != "" {
-		createdAfter = input.CreatedAfter
-	}
-
-	var createdBefore interface{}
-	if input.CreatedBefore != "" {
-		createdBefore = input.CreatedBefore
-	}
-
-	var cursorCreatedAt interface{}
-	var cursorID sql.NullString
-	if input.CursorCreatedAt != "" && input.CursorID != "" {
-		cursorCreatedAt = input.CursorCreatedAt
-		cursorID = sql.NullString{String: input.CursorID, Valid: true}
-	}
+	limit := normalizeMessageLimit(input.Limit)
+	cursorCreatedAt, cursorID := paginationCursor(input.CursorCreatedAt, input.CursorID)
 
 	rows, err := s.store.Queries.SearchMessages(ctx, db.SearchMessagesParams{
 		Query:           sql.NullString{String: query, Valid: true},
-		GuildID:         guildID,
-		ChannelID:       channelID,
-		CreatedAfter:    createdAfter,
-		CreatedBefore:   createdBefore,
+		GuildID:         optionalStringParam(input.GuildID),
+		ChannelID:       optionalStringParam(input.ChannelID),
+		CreatedAfter:    optionalStringParam(input.CreatedAfter),
+		CreatedBefore:   optionalStringParam(input.CreatedBefore),
 		CursorCreatedAt: cursorCreatedAt,
 		CursorID:        cursorID,
 		Limit:           int64(limit + 1),
@@ -525,18 +454,7 @@ func (s *service) searchMessages(ctx context.Context, input *searchMessagesInput
 
 	records := make([]messageRecord, 0, len(rows))
 	for _, row := range rows {
-		records = append(records, messageRecord{
-			ID:              row.ID,
-			ChannelID:       row.ChannelID,
-			GuildID:         row.GuildID,
-			AuthorID:        row.AuthorID,
-			CreatedAt:       row.CreatedAt,
-			FirstSeenAt:     row.FirstSeenAt,
-			LastSeenAt:      row.LastSeenAt,
-			DeletedAt:       row.DeletedAt,
-			Content:         row.Content,
-			EditedTimestamp: row.EditedTimestamp,
-		})
+		records = append(records, messageRecordFromSearchRow(row))
 	}
 
 	authorMap, attachmentMap, err := s.loadMessageRelations(ctx, records)
@@ -735,6 +653,51 @@ func hydrateMessageSummary(record messageRecord, authorMap map[string]db.User, a
 	return msg
 }
 
+func messageRecordFromChannelRow(row db.ListMessagesByChannelPaginatedRow) messageRecord {
+	return messageRecord{
+		ID:              row.ID,
+		ChannelID:       row.ChannelID,
+		GuildID:         row.GuildID,
+		AuthorID:        row.AuthorID,
+		CreatedAt:       row.CreatedAt,
+		FirstSeenAt:     row.FirstSeenAt,
+		LastSeenAt:      row.LastSeenAt,
+		DeletedAt:       row.DeletedAt,
+		Content:         row.Content,
+		EditedTimestamp: row.EditedTimestamp,
+	}
+}
+
+func messageRecordFromGetMessageRow(row db.GetMessageByIDRow) messageRecord {
+	return messageRecord{
+		ID:              row.ID,
+		ChannelID:       row.ChannelID,
+		GuildID:         row.GuildID,
+		AuthorID:        row.AuthorID,
+		CreatedAt:       row.CreatedAt,
+		FirstSeenAt:     row.FirstSeenAt,
+		LastSeenAt:      row.LastSeenAt,
+		DeletedAt:       row.DeletedAt,
+		Content:         row.Content,
+		EditedTimestamp: row.EditedTimestamp,
+	}
+}
+
+func messageRecordFromSearchRow(row db.SearchMessagesRow) messageRecord {
+	return messageRecord{
+		ID:              row.ID,
+		ChannelID:       row.ChannelID,
+		GuildID:         row.GuildID,
+		AuthorID:        row.AuthorID,
+		CreatedAt:       row.CreatedAt,
+		FirstSeenAt:     row.FirstSeenAt,
+		LastSeenAt:      row.LastSeenAt,
+		DeletedAt:       row.DeletedAt,
+		Content:         row.Content,
+		EditedTimestamp: row.EditedTimestamp,
+	}
+}
+
 func nullableString(value sql.NullString) *string {
 	if !value.Valid {
 		return nil
@@ -749,6 +712,31 @@ func nullableInt64(value sql.NullInt64) *int64 {
 	}
 	result := value.Int64
 	return &result
+}
+
+func normalizeMessageLimit(limit int) int {
+	if limit <= 0 {
+		return defaultMessageLimit
+	}
+	if limit > maxMessageLimit {
+		return maxMessageLimit
+	}
+	return limit
+}
+
+func optionalStringParam(value string) interface{} {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+func paginationCursor(createdAt string, id string) (interface{}, sql.NullString) {
+	// The SQL queries only use the cursor when both fields are present.
+	if createdAt == "" || id == "" {
+		return nil, sql.NullString{}
+	}
+	return createdAt, sql.NullString{String: id, Valid: true}
 }
 
 func attachmentLocalPath(sha256Hash string) string {
