@@ -21,6 +21,39 @@ import (
 const (
 	defaultMessageLimit = 50
 	maxMessageLimit     = 200
+
+	missingAssetsPlaceholder = `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Frontend Assets Not Built</title>
+    <style>
+        body { font-family: system-ui, -apple-system, sans-serif; max-width: 600px; margin: 50px auto; padding: 20px; }
+        h1 { color: #dc2626; }
+        code { background: #f3f4f6; padding: 2px 6px; border-radius: 4px; }
+        pre { background: #f3f4f6; padding: 16px; border-radius: 8px; overflow-x: auto; }
+        .note { background: #fef3c7; padding: 12px; border-radius: 8px; margin-top: 20px; }
+    </style>
+</head>
+<body>
+    <h1>Frontend Assets Not Built</h1>
+    <p>The embedded frontend assets have not been built or embedded into this binary.</p>
+    <p>This is expected during local development. The API endpoints remain fully functional:</p>
+    <ul>
+        <li><a href="/api/docs">/api/docs</a> - API documentation</li>
+        <li><a href="/api/openapi.json">/api/openapi.json</a> - OpenAPI specification</li>
+    </ul>
+    <h2>To build the frontend assets:</h2>
+    <pre><code>make build</code></pre>
+    <p>Or manually:</p>
+    <pre><code>cd web && bun run build</code></pre>
+    <div class="note">
+        <strong>Note:</strong> This placeholder is for development purposes only.
+        Production binaries should be built with embedded assets.
+    </div>
+</body>
+</html>`
 )
 
 type Server struct {
@@ -242,11 +275,13 @@ func NewHandler(logger *slog.Logger, store *archive.Archive) http.Handler {
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if !webembed.HasAssets() {
-			if r.URL.Path != "/" {
+			if strings.HasPrefix(r.URL.Path, "/api/") {
 				http.NotFound(w, r)
 				return
 			}
-			http.Redirect(w, r, "/api/docs", http.StatusFound)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(missingAssetsPlaceholder))
 			return
 		}
 

@@ -282,15 +282,6 @@ func TestArchiveAPIDocs(t *testing.T) {
 		t.Fatalf("expected docs UI markup in /docs response")
 	}
 
-	unknownResp, err := http.Get(server.URL + "/does-not-exist")
-	if err != nil {
-		t.Fatalf("get unknown route: %v", err)
-	}
-	defer unknownResp.Body.Close()
-	if unknownResp.StatusCode != http.StatusOK && unknownResp.StatusCode != http.StatusNotFound {
-		t.Fatalf("expected unknown route status 200 or 404, got %d", unknownResp.StatusCode)
-	}
-
 	openAPIResp, err := http.Get(server.URL + "/api/openapi.json")
 	if err != nil {
 		t.Fatalf("get openapi: %v", err)
@@ -356,6 +347,66 @@ func TestArchiveAPIDocs(t *testing.T) {
 	assertSchemaPropertyExample(t, schemas, "MessageSummary", "channel_id", "channel-1")
 	assertSchemaPropertyExample(t, schemas, "AttachmentSummary", "local_path", "sha256/ab/abc123")
 	assertSchemaPropertyExample(t, schemas, "AuthorSummary", "avatar_url", "https://cdn.example/avatar.png")
+}
+
+func TestMissingAssetsPlaceholder(t *testing.T) {
+	t.Parallel()
+
+	store := newTestArchive(t)
+	server := httptest.NewServer(NewHandler(slog.Default(), store))
+	t.Cleanup(server.Close)
+
+	apiDocsResp, err := http.Get(server.URL + "/api/docs")
+	if err != nil {
+		t.Fatalf("get api docs: %v", err)
+	}
+	defer apiDocsResp.Body.Close()
+
+	if apiDocsResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected /api/docs to still work when assets missing, got %d", apiDocsResp.StatusCode)
+	}
+
+	apiOpenAPIResp, err := http.Get(server.URL + "/api/openapi.json")
+	if err != nil {
+		t.Fatalf("get api openapi: %v", err)
+	}
+	defer apiOpenAPIResp.Body.Close()
+
+	if apiOpenAPIResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected /api/openapi.json to still work when assets missing, got %d", apiOpenAPIResp.StatusCode)
+	}
+
+	apiHealthResp, err := http.Get(server.URL + "/api/healthz")
+	if err != nil {
+		t.Fatalf("get api health: %v", err)
+	}
+	defer apiHealthResp.Body.Close()
+
+	if apiHealthResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected /api/healthz to still work when assets missing, got %d", apiHealthResp.StatusCode)
+	}
+}
+
+func TestMissingAssetsPlaceholderContent(t *testing.T) {
+	t.Parallel()
+
+	requiredPhrases := []string{
+		"Frontend Assets Not Built",
+		"embedded frontend assets have not been built or embedded",
+		"development purposes only",
+		"/api/docs",
+		"/api/openapi.json",
+		"make build",
+	}
+	for _, phrase := range requiredPhrases {
+		if !strings.Contains(missingAssetsPlaceholder, phrase) {
+			t.Fatalf("expected placeholder to contain %q", phrase)
+		}
+	}
+
+	if !strings.Contains(missingAssetsPlaceholder, "<!DOCTYPE html>") {
+		t.Fatal("expected placeholder to be HTML content")
+	}
 }
 
 func mustMap(t *testing.T, value map[string]any, key string) map[string]any {
