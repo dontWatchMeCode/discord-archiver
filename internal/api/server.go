@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -73,17 +74,40 @@ type listMessagesInput struct {
 	CursorID        string `query:"cursor_id" doc:"Message ID cursor for pagination. Get from next_cursor_id of previous response."`
 }
 
+type authorSummary struct {
+	ID         string  `json:"id"`
+	Username   *string `json:"username,omitempty"`
+	GlobalName *string `json:"global_name,omitempty"`
+	AvatarURL  *string `json:"avatar_url,omitempty"`
+	IsBot      bool    `json:"is_bot"`
+}
+
+type attachmentSummary struct {
+	ID                  string  `json:"id"`
+	URL                 string  `json:"url"`
+	CanonicalURL        string  `json:"canonical_url"`
+	ProxyURL            *string `json:"proxy_url,omitempty"`
+	Filename            *string `json:"filename,omitempty"`
+	ContentType         *string `json:"content_type,omitempty"`
+	SHA256              *string `json:"sha256,omitempty"`
+	DownloadedAt        *string `json:"downloaded_at,omitempty"`
+	DownloadAttemptedAt *string `json:"download_attempted_at,omitempty"`
+	LocalPath           *string `json:"local_path,omitempty" doc:"Relative path within the configured media directory for the archived blob, if downloaded."`
+}
+
 type messageSummary struct {
-	ID              string  `json:"id"`
-	ChannelID       string  `json:"channel_id"`
-	GuildID         *string `json:"guild_id,omitempty"`
-	AuthorID        *string `json:"author_id,omitempty"`
-	CreatedAt       string  `json:"created_at"`
-	FirstSeenAt     string  `json:"first_seen_at"`
-	LastSeenAt      string  `json:"last_seen_at"`
-	DeletedAt       *string `json:"deleted_at,omitempty"`
-	Content         string  `json:"content"`
-	EditedTimestamp *string `json:"edited_timestamp,omitempty"`
+	ID              string              `json:"id"`
+	ChannelID       string              `json:"channel_id"`
+	GuildID         *string             `json:"guild_id,omitempty"`
+	AuthorID        *string             `json:"author_id,omitempty"`
+	Author          *authorSummary      `json:"author,omitempty" doc:"Author data when author_id is present and user exists."`
+	Attachments     []attachmentSummary `json:"attachments" doc:"List of attachments for this message."`
+	CreatedAt       string              `json:"created_at"`
+	FirstSeenAt     string              `json:"first_seen_at"`
+	LastSeenAt      string              `json:"last_seen_at"`
+	DeletedAt       *string             `json:"deleted_at,omitempty"`
+	Content         string              `json:"content"`
+	EditedTimestamp *string             `json:"edited_timestamp,omitempty"`
 }
 
 type listMessagesResponse struct {
@@ -274,9 +298,48 @@ func (s *service) listMessages(ctx context.Context, input *listMessagesInput) (*
 		rows = rows[:limit]
 	}
 
+	authorIDs := make([]string, 0)
+	authorIDSet := make(map[string]bool)
+	for _, row := range rows {
+		if row.AuthorID.Valid && !authorIDSet[row.AuthorID.String] {
+			authorIDSet[row.AuthorID.String] = true
+			authorIDs = append(authorIDs, row.AuthorID.String)
+		}
+	}
+
+	messageIDs := make([]string, len(rows))
+	for i, row := range rows {
+		messageIDs[i] = row.ID
+	}
+
+	var authors []db.User
+	if len(authorIDs) > 0 {
+		authors, err = s.store.Queries.GetUsersByIDs(ctx, authorIDs)
+		if err != nil {
+			s.logger.Error("get authors", "error", err)
+			return nil, huma.Error500InternalServerError("get message authors")
+		}
+	}
+
+	attachments, err := s.store.Queries.GetAttachmentsByMessageIDs(ctx, messageIDs)
+	if err != nil {
+		s.logger.Error("get attachments", "error", err)
+		return nil, huma.Error500InternalServerError("get message attachments")
+	}
+
+	authorMap := make(map[string]db.User)
+	for _, a := range authors {
+		authorMap[a.ID] = a
+	}
+
+	attachmentMap := make(map[string][]db.Attachment)
+	for _, a := range attachments {
+		attachmentMap[a.MessageID] = append(attachmentMap[a.MessageID], a)
+	}
+
 	items := make([]messageSummary, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, messageSummary{
+		msg := messageSummary{
 			ID:              row.ID,
 			ChannelID:       row.ChannelID,
 			GuildID:         nullableString(row.GuildID),
@@ -287,7 +350,43 @@ func (s *service) listMessages(ctx context.Context, input *listMessagesInput) (*
 			DeletedAt:       nullableString(row.DeletedAt),
 			Content:         row.Content,
 			EditedTimestamp: nullableString(row.EditedTimestamp),
-		})
+			Attachments:     []attachmentSummary{},
+		}
+
+		if row.AuthorID.Valid {
+			if author, ok := authorMap[row.AuthorID.String]; ok {
+				msg.Author = &authorSummary{
+					ID:         author.ID,
+					Username:   nullableString(author.Username),
+					GlobalName: nullableString(author.GlobalName),
+					AvatarURL:  nullableString(author.AvatarUrl),
+					IsBot:      author.IsBot != 0,
+				}
+			}
+		}
+
+		if msgAtts, ok := attachmentMap[row.ID]; ok {
+			for _, a := range msgAtts {
+				att := attachmentSummary{
+					ID:                  a.ID,
+					URL:                 a.Url,
+					CanonicalURL:        a.CanonicalUrl,
+					ProxyURL:            nullableString(a.ProxyUrl),
+					Filename:            nullableString(a.Filename),
+					ContentType:         nullableString(a.ContentType),
+					SHA256:              nullableString(a.Sha256),
+					DownloadedAt:        nullableString(a.DownloadedAt),
+					DownloadAttemptedAt: nullableString(a.DownloadAttemptedAt),
+				}
+				if a.Sha256.Valid && a.Sha256.String != "" {
+					localPath := attachmentLocalPath(a.Sha256.String)
+					att.LocalPath = &localPath
+				}
+				msg.Attachments = append(msg.Attachments, att)
+			}
+		}
+
+		items = append(items, msg)
 	}
 
 	out := &listMessagesResponse{}
@@ -314,4 +413,11 @@ func nullableInt64(value sql.NullInt64) *int64 {
 	}
 	result := value.Int64
 	return &result
+}
+
+func attachmentLocalPath(sha256Hash string) string {
+	if len(sha256Hash) < 2 {
+		return path.Join("sha256", sha256Hash)
+	}
+	return path.Join("sha256", sha256Hash[:2], sha256Hash)
 }

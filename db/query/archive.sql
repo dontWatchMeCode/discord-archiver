@@ -288,3 +288,13 @@ WHERE mv.content LIKE '%' || sqlc.arg('query') || '%'
   AND (sqlc.narg('created_before') IS NULL OR m.created_at <= sqlc.narg('created_before'))
 ORDER BY m.created_at DESC, m.id DESC
 LIMIT ?;
+
+-- name: GetUsersByIDs :many
+SELECT id, username, global_name, avatar_url, is_bot, updated_at
+FROM users
+WHERE id IN (sqlc.slice('ids'));
+
+-- name: GetAttachmentsByMessageIDs :many
+SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256, last_seen_at, download_attempted_at
+FROM attachments
+WHERE message_id IN (sqlc.slice('message_ids'));

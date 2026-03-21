@@ -5,34 +5,18 @@ after each iteration and it's included in prompts for context.
 
 ## Codebase Patterns (Study These First)
 
-- **Huma API Framework**: Uses `github.com/danielgtaylor/huma/v2` for REST API with automatic OpenAPI generation. Register endpoints with `huma.Register(api, huma.Operation{...}, handler)`. Input structs use `path:"id"` and `query:"param"` tags. Response structs use `json:"field"` tags.
-- **Cursor-based Pagination**: Uses `cursor_created_at` + `cursor_id` pair for deterministic pagination. SQL uses `WHERE (cursor IS NULL OR created_at < cursor OR (created_at = cursor AND id < cursor_id)) ORDER BY created_at DESC, id DESC`. API returns `next_cursor_*` fields only when more results exist.
-- **Nullable SQL Types**: Use `sql.NullString`, `sql.NullInt64` from `database/sql` package. Convert to pointer for JSON with helper like `nullableString(value sql.NullString) *string`.
-- **sqlc Generated Code**: SQL queries in `db/query/archive.sql` generate Go code in `internal/db/archive.sql.go`. Models in `internal/db/models.go`. Never edit generated files directly.
+*Add reusable patterns discovered during development here.*
+
+- API response enrichment pattern: query primary rows first, bulk-load related records by collected IDs, build maps keyed by ID, then hydrate nested response fields so clients do not need extra joins.
 
 ---
 
-## [2026-03-21] - US-003
-- **Status**: Already implemented and verified
-- **What was verified**: Paginated channel message history endpoint at `GET /channels/{channel_id}/messages`
-- **Files reviewed**: 
-  - `internal/api/server.go` - API handler with cursor-based pagination
-  - `internal/db/archive.sql.go` - SQL query `ListMessagesByChannelPaginated`
-  - `internal/api/server_test.go` - Tests for pagination and OpenAPI docs
-- **Acceptance Criteria Met**:
-  - Read-only endpoint for channel-scoped message history ✅
-  - Cursor-based pagination (not page numbers) ✅
-  - Response includes `next_cursor_created_at` and `next_cursor_id` ✅
-  - Message includes id, channel_id, guild_id, created_at, deleted_at, content, edited_timestamp ✅
-  - Reverse-chronological order with stable tiebreaker (`ORDER BY created_at DESC, id DESC`) ✅
-  - Uses latest message_versions row via subquery ✅
-  - Documented in generated OpenAPI docs ✅
-  - `go test ./...` passes ✅
-  - `make nilaway` passes ✅
-  - OpenAPI docs verified via `TestArchiveAPIDocs` test ✅
-- **Learnings**:
-  - Huma auto-generates OpenAPI specs from Go struct tags
-  - Pagination uses N+1 query pattern (fetch limit+1 to detect hasMore)
-  - Message content comes from latest `message_versions` row, not messages table
+## 2026-03-21 - US-004
+- Implemented message response enrichment so each message can include nested author data and attachment metadata, including download state and a documented local archived-blob path strategy derived from the stored SHA-256.
+- Tightened API tests to verify author/avatar fields, attachment media fields, OpenAPI schema contents, and docs UI rendering for the message endpoint.
+- Files changed: `.ralph-tui/progress.md`, `internal/api/server.go`, `internal/api/server_test.go`
+- **Learnings:**
+  - Message list handlers already follow a reusable enrichment flow: fetch base message rows, then bulk-load authors and attachments and map them back onto each message.
+  - Attachment blobs are stored under the media root as `sha256/<first-two-hex>/<full-sha256>`, so API payloads should expose that derived relative path instead of inventing a flat blob path.
+  - The Huma-generated OpenAPI document is easy to verify by checking for response field names in `/openapi.json` alongside the docs UI HTML at `/docs`.
 ---
-

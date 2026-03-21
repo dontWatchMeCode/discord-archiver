@@ -79,6 +79,57 @@ func (q *Queries) GetAllSha256(ctx context.Context) ([]sql.NullString, error) {
 	return items, nil
 }
 
+const getAttachmentsByMessageIDs = `-- name: GetAttachmentsByMessageIDs :many
+SELECT id, message_id, url, canonical_url, proxy_url, filename, content_type, downloaded_at, sha256, last_seen_at, download_attempted_at
+FROM attachments
+WHERE message_id IN (/*SLICE:message_ids*/?)
+`
+
+func (q *Queries) GetAttachmentsByMessageIDs(ctx context.Context, messageIds []string) ([]Attachment, error) {
+	query := getAttachmentsByMessageIDs
+	var queryParams []interface{}
+	if len(messageIds) > 0 {
+		for _, v := range messageIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:message_ids*/?", strings.Repeat(",?", len(messageIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:message_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.MessageID,
+			&i.Url,
+			&i.CanonicalUrl,
+			&i.ProxyUrl,
+			&i.Filename,
+			&i.ContentType,
+			&i.DownloadedAt,
+			&i.Sha256,
+			&i.LastSeenAt,
+			&i.DownloadAttemptedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getLatestMessageVersion = `-- name: GetLatestMessageVersion :one
 SELECT id, message_id, observed_at, edited_timestamp, content, raw_json
 FROM message_versions
@@ -241,6 +292,52 @@ func (q *Queries) GetMessageCount(ctx context.Context) (int64, error) {
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const getUsersByIDs = `-- name: GetUsersByIDs :many
+SELECT id, username, global_name, avatar_url, is_bot, updated_at
+FROM users
+WHERE id IN (/*SLICE:ids*/?)
+`
+
+func (q *Queries) GetUsersByIDs(ctx context.Context, ids []string) ([]User, error) {
+	query := getUsersByIDs
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []User{}
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.GlobalName,
+			&i.AvatarUrl,
+			&i.IsBot,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const insertAttachment = `-- name: InsertAttachment :exec

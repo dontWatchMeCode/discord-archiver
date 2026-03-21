@@ -54,6 +54,61 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected pagination cursors when more results available")
 	}
 
+	msg := messagesResp.Messages[0]
+	if msg.Author == nil {
+		t.Fatalf("expected author data to be included")
+	}
+	if msg.Author.ID != "user-1" {
+		t.Fatalf("expected author ID user-1, got %q", msg.Author.ID)
+	}
+	if msg.Author.Username == nil || *msg.Author.Username != "archiver" {
+		t.Fatalf("expected author username archiver, got %v", msg.Author.Username)
+	}
+	if msg.Author.GlobalName == nil || *msg.Author.GlobalName != "Archiver" {
+		t.Fatalf("expected author global name Archiver, got %v", msg.Author.GlobalName)
+	}
+	if msg.Author.AvatarURL == nil || *msg.Author.AvatarURL != "https://cdn.example/avatar.png" {
+		t.Fatalf("expected author avatar URL, got %v", msg.Author.AvatarURL)
+	}
+	if msg.Author.IsBot {
+		t.Fatalf("expected author to not be a bot")
+	}
+
+	if len(msg.Attachments) != 1 {
+		t.Fatalf("expected 1 attachment, got %d", len(msg.Attachments))
+	}
+	att := msg.Attachments[0]
+	if att.ID != "attach-1" {
+		t.Fatalf("expected attachment ID attach-1, got %q", att.ID)
+	}
+	if att.URL != "https://cdn.example/attach.png" {
+		t.Fatalf("expected attachment URL, got %q", att.URL)
+	}
+	if att.CanonicalURL != "https://cdn.example/attach.png" {
+		t.Fatalf("expected canonical URL, got %q", att.CanonicalURL)
+	}
+	if att.ProxyURL == nil || *att.ProxyURL != "https://media.example/attach.png" {
+		t.Fatalf("expected proxy URL, got %v", att.ProxyURL)
+	}
+	if att.Filename == nil || *att.Filename != "attach.png" {
+		t.Fatalf("expected filename attach.png, got %v", att.Filename)
+	}
+	if att.ContentType == nil || *att.ContentType != "image/png" {
+		t.Fatalf("expected content type image/png, got %v", att.ContentType)
+	}
+	if att.SHA256 == nil || *att.SHA256 != "abc123" {
+		t.Fatalf("expected sha256 abc123, got %v", att.SHA256)
+	}
+	if att.DownloadedAt == nil || *att.DownloadedAt != "2026-03-21T10:12:00Z" {
+		t.Fatalf("expected downloaded_at, got %v", att.DownloadedAt)
+	}
+	if att.DownloadAttemptedAt == nil || *att.DownloadAttemptedAt != "2026-03-21T10:11:30Z" {
+		t.Fatalf("expected download_attempted_at, got %v", att.DownloadAttemptedAt)
+	}
+	if att.LocalPath == nil || *att.LocalPath != "sha256/ab/abc123" {
+		t.Fatalf("expected local path sha256/ab/abc123, got %v", att.LocalPath)
+	}
+
 	page2URL := server.URL + "/channels/channel-1/messages?limit=1&cursor_created_at=" + *messagesResp.NextCursorCreatedAt + "&cursor_id=" + *messagesResp.NextCursorID
 	page2Resp := readJSON[tListMessagesResponse](t, page2URL)
 	if len(page2Resp.Messages) != 1 {
@@ -61,6 +116,12 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 	}
 	if page2Resp.Messages[0].ID != "message-1" {
 		t.Fatalf("expected second message on page 2, got %q", page2Resp.Messages[0].ID)
+	}
+	if page2Resp.Messages[0].Author == nil {
+		t.Fatalf("expected author data on page 2")
+	}
+	if len(page2Resp.Messages[0].Attachments) != 0 {
+		t.Fatalf("expected no attachments on page 2 message, got %d", len(page2Resp.Messages[0].Attachments))
 	}
 	if page2Resp.NextCursorCreatedAt != nil || page2Resp.NextCursorID != nil {
 		t.Fatalf("expected no pagination cursors when no more results")
@@ -108,7 +169,22 @@ func TestArchiveAPIDocs(t *testing.T) {
 		t.Fatalf("read openapi body: %v", err)
 	}
 	text := string(openAPIBody)
-	for _, needle := range []string{"/guilds", "/channels", "/channels/{channel_id}/messages", "GuildSummary", "ChannelSummary", "MessageSummary"} {
+	for _, needle := range []string{
+		"/guilds",
+		"/channels",
+		"/channels/{channel_id}/messages",
+		"GuildSummary",
+		"ChannelSummary",
+		"MessageSummary",
+		"author",
+		"attachments",
+		"avatar_url",
+		"proxy_url",
+		"sha256",
+		"downloaded_at",
+		"download_attempted_at",
+		"local_path",
+	} {
 		if !strings.Contains(text, needle) {
 			t.Fatalf("expected openapi document to contain %q", needle)
 		}
@@ -123,9 +199,32 @@ type tChannelSummary struct {
 	ID string `json:"id"`
 }
 
+type tAuthorSummary struct {
+	ID         string  `json:"id"`
+	Username   *string `json:"username,omitempty"`
+	GlobalName *string `json:"global_name,omitempty"`
+	AvatarURL  *string `json:"avatar_url,omitempty"`
+	IsBot      bool    `json:"is_bot"`
+}
+
+type tAttachmentSummary struct {
+	ID                  string  `json:"id"`
+	URL                 string  `json:"url"`
+	CanonicalURL        string  `json:"canonical_url"`
+	ProxyURL            *string `json:"proxy_url,omitempty"`
+	Filename            *string `json:"filename,omitempty"`
+	ContentType         *string `json:"content_type,omitempty"`
+	SHA256              *string `json:"sha256,omitempty"`
+	DownloadedAt        *string `json:"downloaded_at,omitempty"`
+	DownloadAttemptedAt *string `json:"download_attempted_at,omitempty"`
+	LocalPath           *string `json:"local_path,omitempty"`
+}
+
 type tMessageSummary struct {
-	ID      string `json:"id"`
-	Content string `json:"content"`
+	ID          string               `json:"id"`
+	Content     string               `json:"content"`
+	Author      *tAuthorSummary      `json:"author,omitempty"`
+	Attachments []tAttachmentSummary `json:"attachments"`
 }
 
 type tListMessagesResponse struct {
@@ -213,6 +312,26 @@ func seedArchive(t *testing.T, store *archive.Archive) {
 
 	insertMessage(t, queries, "message-1", "older message", "2026-03-21T10:10:00Z")
 	insertMessage(t, queries, "message-2", "newest message", "2026-03-21T10:11:00Z")
+
+	if err := queries.InsertAttachment(ctx, db.InsertAttachmentParams{
+		ID:           "attach-1",
+		MessageID:    "message-2",
+		Url:          "https://cdn.example/attach.png",
+		CanonicalUrl: "https://cdn.example/attach.png",
+		ProxyUrl:     sql.NullString{String: "https://media.example/attach.png", Valid: true},
+		Filename:     sql.NullString{String: "attach.png", Valid: true},
+		ContentType:  sql.NullString{String: "image/png", Valid: true},
+		LastSeenAt:   sql.NullString{String: "2026-03-21T10:11:00Z", Valid: true},
+	}); err != nil {
+		t.Fatalf("insert attachment: %v", err)
+	}
+
+	if _, err := store.DB.ExecContext(ctx,
+		"UPDATE attachments SET downloaded_at = ?, sha256 = ?, download_attempted_at = ? WHERE id = ?",
+		"2026-03-21T10:12:00Z", "abc123", "2026-03-21T10:11:30Z", "attach-1",
+	); err != nil {
+		t.Fatalf("mark attachment downloaded: %v", err)
+	}
 }
 
 func insertMessage(t *testing.T, queries *db.Queries, id string, content string, ts string) {

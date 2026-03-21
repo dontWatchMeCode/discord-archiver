@@ -13,10 +13,12 @@ type Querier interface {
 	DeleteAttachmentsForMessage(ctx context.Context, messageID string) error
 	DeleteOtherAttachmentsForMessage(ctx context.Context, arg DeleteOtherAttachmentsForMessageParams) error
 	GetAllSha256(ctx context.Context) ([]sql.NullString, error)
+	GetAttachmentsByMessageIDs(ctx context.Context, messageIds []string) ([]Attachment, error)
 	GetLatestMessageVersion(ctx context.Context, messageID string) (MessageVersion, error)
 	GetLatestMessagesByChannel(ctx context.Context, arg GetLatestMessagesByChannelParams) ([]GetLatestMessagesByChannelRow, error)
 	GetMessageByID(ctx context.Context, id string) (GetMessageByIDRow, error)
 	GetMessageCount(ctx context.Context) (int64, error)
+	GetUsersByIDs(ctx context.Context, ids []string) ([]User, error)
 	InsertAttachment(ctx context.Context, arg InsertAttachmentParams) error
 	InsertMessageVersion(ctx context.Context, arg InsertMessageVersionParams) error
 	ListAllAttachments(ctx context.Context) ([]Attachment, error)
