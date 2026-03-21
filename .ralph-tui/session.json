@@ -3,10 +3,10 @@
   "sessionId": "7af85d21-4398-4f39-b34e-0b86456ae7ae",
   "status": "running",
   "startedAt": "2026-03-21T16:37:54.142Z",
-  "updatedAt": "2026-03-21T16:48:05.508Z",
-  "currentIteration": 1,
+  "updatedAt": "2026-03-21T16:54:13.244Z",
+  "currentIteration": 2,
   "maxIterations": 10,
-  "tasksCompleted": 1,
+  "tasksCompleted": 2,
   "isPaused": false,
   "agentPlugin": "opencode",
   "model": "openai/gpt-5.4",
@@ -25,6 +25,16 @@
       "durationMs": 194920,
       "startedAt": "2026-03-21T16:37:58.543Z",
       "endedAt": "2026-03-21T16:41:13.463Z"
+    },
+    {
+      "iteration": 2,
+      "status": "completed",
+      "taskId": "US-005",
+      "taskTitle": "Expose single-message detail endpoint",
+      "taskCompleted": true,
+      "durationMs": 410949,
+      "startedAt": "2026-03-21T16:41:14.558Z",
+      "endedAt": "2026-03-21T16:48:05.507Z"
     }
   ],
   "skippedTaskIds": [],

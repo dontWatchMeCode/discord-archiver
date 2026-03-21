@@ -25,8 +25,8 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	guildsResp := readJSON[[]tGuildSummary](t, server.URL+"/guilds")
-	if len(guildsResp) != 1 {
-		t.Fatalf("expected 1 guild, got %d", len(guildsResp))
+	if len(guildsResp) != 2 {
+		t.Fatalf("expected 2 guilds, got %d", len(guildsResp))
 	}
 	if guildsResp[0].ID != "guild-1" {
 		t.Fatalf("expected guild ID guild-1, got %q", guildsResp[0].ID)
@@ -47,7 +47,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 	if messagesResp.Messages[0].ID != "message-2" {
 		t.Fatalf("expected newest message first, got %q", messagesResp.Messages[0].ID)
 	}
-	if messagesResp.Messages[0].Content != "newest message" {
+	if messagesResp.Messages[0].Content != "archive keyword" {
 		t.Fatalf("expected latest content, got %q", messagesResp.Messages[0].Content)
 	}
 	if messagesResp.NextCursorCreatedAt == nil || messagesResp.NextCursorID == nil {
@@ -113,7 +113,7 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 	if detailResp.Message.ID != "message-2" {
 		t.Fatalf("expected detail message ID message-2, got %q", detailResp.Message.ID)
 	}
-	if detailResp.Message.Content != "newest message" {
+	if detailResp.Message.Content != "archive keyword" {
 		t.Fatalf("expected detail latest content, got %q", detailResp.Message.Content)
 	}
 	if detailResp.Message.Author == nil || detailResp.Message.Author.ID != "user-1" {
@@ -133,6 +133,74 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 	}
 	if detailResp.Guild.Name == nil || *detailResp.Guild.Name != "Guild One" {
 		t.Fatalf("expected detail guild name Guild One, got %v", detailResp.Guild.Name)
+	}
+
+	searchResp := readJSON[tSearchMessagesResponse](t, server.URL+"/messages/search?query=archive&limit=2")
+	if len(searchResp.Results) != 2 {
+		t.Fatalf("expected 2 search results on page 1, got %d", len(searchResp.Results))
+	}
+	if searchResp.Results[0].Message.ID != "message-3" {
+		t.Fatalf("expected newest search result first, got %q", searchResp.Results[0].Message.ID)
+	}
+	if searchResp.Results[0].Channel.ID != "channel-2" {
+		t.Fatalf("expected search result channel channel-2, got %q", searchResp.Results[0].Channel.ID)
+	}
+	if searchResp.Results[0].Guild == nil || searchResp.Results[0].Guild.ID != "guild-2" {
+		t.Fatalf("expected search result guild guild-2, got %+v", searchResp.Results[0].Guild)
+	}
+	if searchResp.Results[1].Message.ID != "message-2" {
+		t.Fatalf("expected second search result message-2, got %q", searchResp.Results[1].Message.ID)
+	}
+	if searchResp.NextCursorCreatedAt == nil || searchResp.NextCursorID == nil {
+		t.Fatalf("expected search pagination cursors when more results available")
+	}
+
+	searchPage2URL := server.URL + "/messages/search?query=archive&limit=2&cursor_created_at=" + *searchResp.NextCursorCreatedAt + "&cursor_id=" + *searchResp.NextCursorID
+	searchPage2Resp := readJSON[tSearchMessagesResponse](t, searchPage2URL)
+	if len(searchPage2Resp.Results) != 1 {
+		t.Fatalf("expected 1 search result on page 2, got %d", len(searchPage2Resp.Results))
+	}
+	if searchPage2Resp.Results[0].Message.ID != "message-1" {
+		t.Fatalf("expected page 2 search result message-1, got %q", searchPage2Resp.Results[0].Message.ID)
+	}
+	if searchPage2Resp.NextCursorCreatedAt != nil || searchPage2Resp.NextCursorID != nil {
+		t.Fatalf("expected no search pagination cursors when no more results")
+	}
+
+	guildSearchResp := readJSON[tSearchMessagesResponse](t, server.URL+"/messages/search?query=archive&guild_id=guild-1")
+	if len(guildSearchResp.Results) != 2 {
+		t.Fatalf("expected 2 guild-filtered results, got %d", len(guildSearchResp.Results))
+	}
+	for _, result := range guildSearchResp.Results {
+		if result.Guild == nil || result.Guild.ID != "guild-1" {
+			t.Fatalf("expected guild filter to keep guild-1, got %+v", result.Guild)
+		}
+	}
+
+	channelSearchResp := readJSON[tSearchMessagesResponse](t, server.URL+"/messages/search?query=archive&channel_id=channel-2")
+	if len(channelSearchResp.Results) != 1 || channelSearchResp.Results[0].Message.ID != "message-3" {
+		t.Fatalf("expected channel filter to return message-3, got %+v", channelSearchResp.Results)
+	}
+
+	dateSearchResp := readJSON[tSearchMessagesResponse](t, server.URL+"/messages/search?query=archive&created_after=2026-03-21T10:11:00Z")
+	if len(dateSearchResp.Results) != 2 {
+		t.Fatalf("expected 2 date-filtered results, got %d", len(dateSearchResp.Results))
+	}
+	if dateSearchResp.Results[0].Message.ID != "message-3" || dateSearchResp.Results[1].Message.ID != "message-2" {
+		t.Fatalf("expected created_after filter to keep message-3 and message-2, got %+v", dateSearchResp.Results)
+	}
+
+	latestOnlyResp := readJSON[tSearchMessagesResponse](t, server.URL+"/messages/search?query=outdated")
+	if len(latestOnlyResp.Results) != 0 {
+		t.Fatalf("expected outdated content search to ignore old versions, got %d results", len(latestOnlyResp.Results))
+	}
+
+	badSearchResp, badSearchBody := readErrorJSON(t, server.URL+"/messages/search?query=%20%20")
+	if badSearchResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for blank search query, got %d", badSearchResp.StatusCode)
+	}
+	if !strings.Contains(badSearchBody, "query must not be empty") {
+		t.Fatalf("expected clear blank search error, got %s", badSearchBody)
 	}
 
 	notFoundResp, notFoundBody := readErrorJSON(t, server.URL+"/messages/missing-message")
@@ -162,8 +230,8 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 	}
 
 	statsResp := readJSON[tStatsResponse](t, server.URL+"/stats")
-	if statsResp.MessageCount != 2 {
-		t.Fatalf("expected message count 2, got %d", statsResp.MessageCount)
+	if statsResp.MessageCount != 3 {
+		t.Fatalf("expected message count 3, got %d", statsResp.MessageCount)
 	}
 }
 
@@ -207,12 +275,16 @@ func TestArchiveAPIDocs(t *testing.T) {
 		"/guilds",
 		"/channels",
 		"/channels/{channel_id}/messages",
+		"/messages/search",
 		"/messages/{message_id}",
 		"GuildSummary",
 		"ChannelSummary",
 		"MessageSummary",
 		"MessageDetailResponseBody",
+		"SearchMessageResult",
+		"SearchMessagesResponseBody",
 		"get-message",
+		"search-messages",
 		"author",
 		"attachments",
 		"avatar_url",
@@ -221,6 +293,11 @@ func TestArchiveAPIDocs(t *testing.T) {
 		"downloaded_at",
 		"download_attempted_at",
 		"local_path",
+		"query",
+		"created_after",
+		"created_before",
+		"cursor_created_at",
+		"cursor_id",
 	} {
 		if !strings.Contains(text, needle) {
 			t.Fatalf("expected openapi document to contain %q", needle)
@@ -284,6 +361,18 @@ type tGuildContext struct {
 
 type tStatsResponse struct {
 	MessageCount int64 `json:"message_count"`
+}
+
+type tSearchMessagesResponse struct {
+	Results             []tSearchMessageResult `json:"results"`
+	NextCursorCreatedAt *string                `json:"next_cursor_created_at"`
+	NextCursorID        *string                `json:"next_cursor_id"`
+}
+
+type tSearchMessageResult struct {
+	Message tMessageSummary `json:"message"`
+	Channel tChannelSummary `json:"channel"`
+	Guild   *tGuildContext  `json:"guild,omitempty"`
 }
 
 func readJSON[T any](t *testing.T, url string) T {
@@ -352,6 +441,15 @@ func seedArchive(t *testing.T, store *archive.Archive) {
 		t.Fatalf("insert guild: %v", err)
 	}
 
+	if err := queries.UpsertGuild(ctx, db.UpsertGuildParams{
+		ID:        "guild-2",
+		Name:      sql.NullString{String: "Guild Two", Valid: true},
+		IconUrl:   sql.NullString{String: "https://cdn.example/guild-2.png", Valid: true},
+		UpdatedAt: "2026-03-21T10:00:30Z",
+	}); err != nil {
+		t.Fatalf("insert guild 2: %v", err)
+	}
+
 	if err := queries.UpsertChannel(ctx, db.UpsertChannelParams{
 		ID:        "channel-1",
 		GuildID:   sql.NullString{String: "guild-1", Valid: true},
@@ -361,6 +459,17 @@ func seedArchive(t *testing.T, store *archive.Archive) {
 		UpdatedAt: "2026-03-21T10:05:00Z",
 	}); err != nil {
 		t.Fatalf("insert channel: %v", err)
+	}
+
+	if err := queries.UpsertChannel(ctx, db.UpsertChannelParams{
+		ID:        "channel-2",
+		GuildID:   sql.NullString{String: "guild-2", Valid: true},
+		Name:      sql.NullString{String: "random", Valid: true},
+		Type:      sql.NullInt64{Int64: 0, Valid: true},
+		Topic:     sql.NullString{String: "Off topic", Valid: true},
+		UpdatedAt: "2026-03-21T10:05:30Z",
+	}); err != nil {
+		t.Fatalf("insert channel 2: %v", err)
 	}
 
 	if err := queries.UpsertUser(ctx, db.UpsertUserParams{
@@ -374,8 +483,10 @@ func seedArchive(t *testing.T, store *archive.Archive) {
 		t.Fatalf("insert user: %v", err)
 	}
 
-	insertMessage(t, queries, "message-1", "older message", "2026-03-21T10:10:00Z")
-	insertMessage(t, queries, "message-2", "newest message", "2026-03-21T10:11:00Z")
+	insertMessage(t, queries, "message-1", "channel-1", "guild-1", "user-1", "older archive", "2026-03-21T10:10:00Z")
+	insertMessage(t, queries, "message-2", "channel-1", "guild-1", "user-1", "outdated keyword", "2026-03-21T10:11:00Z")
+	insertMessageVersion(t, queries, "message-2", "archive keyword", "2026-03-21T10:11:30Z")
+	insertMessage(t, queries, "message-3", "channel-2", "guild-2", "user-1", "archive remote", "2026-03-21T10:12:00Z")
 
 	if err := queries.InsertAttachment(ctx, db.InsertAttachmentParams{
 		ID:           "attach-1",
@@ -398,15 +509,15 @@ func seedArchive(t *testing.T, store *archive.Archive) {
 	}
 }
 
-func insertMessage(t *testing.T, queries *db.Queries, id string, content string, ts string) {
+func insertMessage(t *testing.T, queries *db.Queries, id string, channelID string, guildID string, authorID string, content string, ts string) {
 	t.Helper()
 
 	ctx := context.Background()
 	if err := queries.UpsertMessage(ctx, db.UpsertMessageParams{
 		ID:          id,
-		ChannelID:   "channel-1",
-		GuildID:     sql.NullString{String: "guild-1", Valid: true},
-		AuthorID:    sql.NullString{String: "user-1", Valid: true},
+		ChannelID:   channelID,
+		GuildID:     sql.NullString{String: guildID, Valid: guildID != ""},
+		AuthorID:    sql.NullString{String: authorID, Valid: authorID != ""},
 		CreatedAt:   ts,
 		FirstSeenAt: ts,
 		LastSeenAt:  ts,
@@ -414,13 +525,20 @@ func insertMessage(t *testing.T, queries *db.Queries, id string, content string,
 		t.Fatalf("insert message %s: %v", id, err)
 	}
 
+	insertMessageVersion(t, queries, id, content, ts)
+}
+
+func insertMessageVersion(t *testing.T, queries *db.Queries, messageID string, content string, observedAt string) {
+	t.Helper()
+
+	ctx := context.Background()
 	if err := queries.InsertMessageVersion(ctx, db.InsertMessageVersionParams{
-		MessageID:       id,
-		ObservedAt:      ts,
+		MessageID:       messageID,
+		ObservedAt:      observedAt,
 		EditedTimestamp: sql.NullString{},
 		Content:         content,
-		RawJson:         `{"id":"` + id + `"}`,
+		RawJson:         `{"id":"` + messageID + `"}`,
 	}); err != nil {
-		t.Fatalf("insert message version %s: %v", id, err)
+		t.Fatalf("insert message version %s: %v", messageID, err)
 	}
 }

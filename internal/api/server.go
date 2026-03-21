@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -78,6 +79,17 @@ type getMessageInput struct {
 	MessageID string `path:"message_id" doc:"Discord message ID."`
 }
 
+type searchMessagesInput struct {
+	Query           string `query:"query" doc:"Case-insensitive substring to match against the latest stored message content."`
+	GuildID         string `query:"guild_id" doc:"Optional guild ID used to filter search results."`
+	ChannelID       string `query:"channel_id" doc:"Optional channel ID used to filter search results."`
+	CreatedAfter    string `query:"created_after" doc:"Optional inclusive lower bound for message creation time."`
+	CreatedBefore   string `query:"created_before" doc:"Optional inclusive upper bound for message creation time."`
+	Limit           int    `query:"limit" doc:"Maximum number of search results to return. Defaults to 50 and caps at 200."`
+	CursorCreatedAt string `query:"cursor_created_at" doc:"Timestamp cursor for pagination. Get from next_cursor_created_at of previous response."`
+	CursorID        string `query:"cursor_id" doc:"Message ID cursor for pagination. Get from next_cursor_id of previous response."`
+}
+
 type authorSummary struct {
 	ID         string  `json:"id"`
 	Username   *string `json:"username,omitempty"`
@@ -127,6 +139,20 @@ type messageDetailResponse struct {
 		Message messageSummary `json:"message"`
 		Channel channelSummary `json:"channel"`
 		Guild   *guildSummary  `json:"guild,omitempty" doc:"Guild context for the message when the channel belongs to a guild."`
+	} `json:"body"`
+}
+
+type searchMessageResult struct {
+	Message messageSummary `json:"message"`
+	Channel channelSummary `json:"channel"`
+	Guild   *guildSummary  `json:"guild,omitempty" doc:"Guild context for the message when the channel belongs to a guild."`
+}
+
+type searchMessagesResponse struct {
+	Body struct {
+		Results             []searchMessageResult `json:"results"`
+		NextCursorCreatedAt *string               `json:"next_cursor_created_at,omitempty" doc:"Cursor timestamp for the next page. Omitted if no more results."`
+		NextCursorID        *string               `json:"next_cursor_id,omitempty" doc:"Cursor message ID for the next page. Omitted if no more results."`
 	} `json:"body"`
 }
 
@@ -187,6 +213,15 @@ func NewHandler(logger *slog.Logger, store *archive.Archive) http.Handler {
 		Summary:     "List latest message snapshots for a channel",
 		Tags:        []string{"Messages"},
 	}, service.listMessages)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "search-messages",
+		Method:      http.MethodGet,
+		Path:        "/messages/search",
+		Summary:     "Search latest message content across the archive",
+		Errors:      []int{http.StatusBadRequest},
+		Tags:        []string{"Messages"},
+	}, service.searchMessages)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "get-message",
@@ -404,14 +439,7 @@ func (s *service) getMessage(ctx context.Context, input *getMessageInput) (*mess
 
 	out := &messageDetailResponse{}
 	out.Body.Message = hydrateMessageSummary(record, authorMap, attachmentMap)
-	out.Body.Channel = channelSummary{
-		ID:        channel.ID,
-		GuildID:   nullableString(channel.GuildID),
-		Name:      nullableString(channel.Name),
-		Type:      nullableInt64(channel.Type),
-		Topic:     nullableString(channel.Topic),
-		UpdatedAt: channel.UpdatedAt,
-	}
+	out.Body.Channel = hydrateChannelSummary(channel)
 
 	if channel.GuildID.Valid {
 		guild, err := s.store.Queries.GetGuildByID(ctx, channel.GuildID.String)
@@ -421,13 +449,127 @@ func (s *service) getMessage(ctx context.Context, input *getMessageInput) (*mess
 				return nil, huma.Error500InternalServerError("get message guild context")
 			}
 		} else {
-			out.Body.Guild = &guildSummary{
-				ID:        guild.ID,
-				Name:      nullableString(guild.Name),
-				IconURL:   nullableString(guild.IconUrl),
-				UpdatedAt: guild.UpdatedAt,
+			guildSummary := hydrateGuildSummary(guild)
+			out.Body.Guild = &guildSummary
+		}
+	}
+
+	return out, nil
+}
+
+func (s *service) searchMessages(ctx context.Context, input *searchMessagesInput) (*searchMessagesResponse, error) {
+	query := strings.TrimSpace(input.Query)
+	if query == "" {
+		return nil, huma.Error400BadRequest("query must not be empty")
+	}
+
+	limit := input.Limit
+	if limit <= 0 {
+		limit = defaultMessageLimit
+	}
+	if limit > maxMessageLimit {
+		limit = maxMessageLimit
+	}
+
+	var guildID interface{}
+	if input.GuildID != "" {
+		guildID = input.GuildID
+	}
+
+	var channelID interface{}
+	if input.ChannelID != "" {
+		channelID = input.ChannelID
+	}
+
+	var createdAfter interface{}
+	if input.CreatedAfter != "" {
+		createdAfter = input.CreatedAfter
+	}
+
+	var createdBefore interface{}
+	if input.CreatedBefore != "" {
+		createdBefore = input.CreatedBefore
+	}
+
+	var cursorCreatedAt interface{}
+	var cursorID sql.NullString
+	if input.CursorCreatedAt != "" && input.CursorID != "" {
+		cursorCreatedAt = input.CursorCreatedAt
+		cursorID = sql.NullString{String: input.CursorID, Valid: true}
+	}
+
+	rows, err := s.store.Queries.SearchMessages(ctx, db.SearchMessagesParams{
+		Query:           sql.NullString{String: query, Valid: true},
+		GuildID:         guildID,
+		ChannelID:       channelID,
+		CreatedAfter:    createdAfter,
+		CreatedBefore:   createdBefore,
+		CursorCreatedAt: cursorCreatedAt,
+		CursorID:        cursorID,
+		Limit:           int64(limit + 1),
+	})
+	if err != nil {
+		s.logger.Error("search messages", "error", err, "query", query, "guild_id", input.GuildID, "channel_id", input.ChannelID)
+		return nil, huma.Error500InternalServerError("search archived messages")
+	}
+
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
+	}
+
+	records := make([]messageRecord, 0, len(rows))
+	for _, row := range rows {
+		records = append(records, messageRecord{
+			ID:              row.ID,
+			ChannelID:       row.ChannelID,
+			GuildID:         row.GuildID,
+			AuthorID:        row.AuthorID,
+			CreatedAt:       row.CreatedAt,
+			FirstSeenAt:     row.FirstSeenAt,
+			LastSeenAt:      row.LastSeenAt,
+			DeletedAt:       row.DeletedAt,
+			Content:         row.Content,
+			EditedTimestamp: row.EditedTimestamp,
+		})
+	}
+
+	authorMap, attachmentMap, err := s.loadMessageRelations(ctx, records)
+	if err != nil {
+		return nil, err
+	}
+
+	channelMap, guildMap, err := s.loadMessageContexts(ctx, records)
+	if err != nil {
+		return nil, err
+	}
+
+	out := &searchMessagesResponse{}
+	out.Body.Results = make([]searchMessageResult, 0, len(records))
+	for _, record := range records {
+		channel, ok := channelMap[record.ChannelID]
+		if !ok {
+			s.logger.Error("search message channel context missing", "message_id", record.ID, "channel_id", record.ChannelID)
+			return nil, huma.Error500InternalServerError("get search result channel context")
+		}
+
+		result := searchMessageResult{
+			Message: hydrateMessageSummary(record, authorMap, attachmentMap),
+			Channel: hydrateChannelSummary(channel),
+		}
+		if channel.GuildID.Valid {
+			if guild, ok := guildMap[channel.GuildID.String]; ok {
+				guildSummary := hydrateGuildSummary(guild)
+				result.Guild = &guildSummary
 			}
 		}
+		out.Body.Results = append(out.Body.Results, result)
+	}
+
+	if hasMore && len(out.Body.Results) > 0 {
+		last := out.Body.Results[len(out.Body.Results)-1].Message
+		out.Body.NextCursorCreatedAt = &last.CreatedAt
+		out.Body.NextCursorID = &last.ID
 	}
 
 	return out, nil
@@ -469,6 +611,72 @@ func (s *service) loadMessageRelations(ctx context.Context, records []messageRec
 	}
 
 	return authorMap, attachmentMap, nil
+}
+
+func (s *service) loadMessageContexts(ctx context.Context, records []messageRecord) (map[string]db.Channel, map[string]db.Guild, error) {
+	channelIDs := make([]string, 0)
+	channelIDSet := make(map[string]bool)
+	for _, record := range records {
+		if !channelIDSet[record.ChannelID] {
+			channelIDSet[record.ChannelID] = true
+			channelIDs = append(channelIDs, record.ChannelID)
+		}
+	}
+
+	channelMap := make(map[string]db.Channel)
+	if len(channelIDs) > 0 {
+		channels, err := s.store.Queries.GetChannelsByIDs(ctx, channelIDs)
+		if err != nil {
+			s.logger.Error("get channels", "error", err)
+			return nil, nil, huma.Error500InternalServerError("get message channels")
+		}
+		for _, channel := range channels {
+			channelMap[channel.ID] = channel
+		}
+	}
+
+	guildIDs := make([]string, 0)
+	guildIDSet := make(map[string]bool)
+	for _, channel := range channelMap {
+		if channel.GuildID.Valid && !guildIDSet[channel.GuildID.String] {
+			guildIDSet[channel.GuildID.String] = true
+			guildIDs = append(guildIDs, channel.GuildID.String)
+		}
+	}
+
+	guildMap := make(map[string]db.Guild)
+	if len(guildIDs) > 0 {
+		guilds, err := s.store.Queries.GetGuildsByIDs(ctx, guildIDs)
+		if err != nil {
+			s.logger.Error("get guilds", "error", err)
+			return nil, nil, huma.Error500InternalServerError("get message guilds")
+		}
+		for _, guild := range guilds {
+			guildMap[guild.ID] = guild
+		}
+	}
+
+	return channelMap, guildMap, nil
+}
+
+func hydrateChannelSummary(channel db.Channel) channelSummary {
+	return channelSummary{
+		ID:        channel.ID,
+		GuildID:   nullableString(channel.GuildID),
+		Name:      nullableString(channel.Name),
+		Type:      nullableInt64(channel.Type),
+		Topic:     nullableString(channel.Topic),
+		UpdatedAt: channel.UpdatedAt,
+	}
+}
+
+func hydrateGuildSummary(guild db.Guild) guildSummary {
+	return guildSummary{
+		ID:        guild.ID,
+		Name:      nullableString(guild.Name),
+		IconURL:   nullableString(guild.IconUrl),
+		UpdatedAt: guild.UpdatedAt,
+	}
 }
 
 func hydrateMessageSummary(record messageRecord, authorMap map[string]db.User, attachmentMap map[string][]db.Attachment) messageSummary {

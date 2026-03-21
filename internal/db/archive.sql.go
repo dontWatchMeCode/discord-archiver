@@ -150,6 +150,52 @@ func (q *Queries) GetChannelByID(ctx context.Context, id string) (Channel, error
 	return i, err
 }
 
+const getChannelsByIDs = `-- name: GetChannelsByIDs :many
+SELECT id, guild_id, name, type, topic, updated_at
+FROM channels
+WHERE id IN (/*SLICE:ids*/?)
+`
+
+func (q *Queries) GetChannelsByIDs(ctx context.Context, ids []string) ([]Channel, error) {
+	query := getChannelsByIDs
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Channel{}
+	for rows.Next() {
+		var i Channel
+		if err := rows.Scan(
+			&i.ID,
+			&i.GuildID,
+			&i.Name,
+			&i.Type,
+			&i.Topic,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getGuildByID = `-- name: GetGuildByID :one
 SELECT id, name, icon_url, updated_at
 FROM guilds
@@ -166,6 +212,50 @@ func (q *Queries) GetGuildByID(ctx context.Context, id string) (Guild, error) {
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getGuildsByIDs = `-- name: GetGuildsByIDs :many
+SELECT id, name, icon_url, updated_at
+FROM guilds
+WHERE id IN (/*SLICE:ids*/?)
+`
+
+func (q *Queries) GetGuildsByIDs(ctx context.Context, ids []string) ([]Guild, error) {
+	query := getGuildsByIDs
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Guild{}
+	for rows.Next() {
+		var i Guild
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.IconUrl,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getLatestMessageVersion = `-- name: GetLatestMessageVersion :one
@@ -889,22 +979,29 @@ JOIN message_versions mv ON mv.id = (
     ORDER BY observed_at DESC, id DESC
     LIMIT 1
 )
-WHERE mv.content LIKE '%' || ?2 || '%'
-  AND (?3 IS NULL OR m.guild_id = ?3)
-  AND (?4 IS NULL OR m.channel_id = ?4)
-  AND (?5 IS NULL OR m.created_at >= ?5)
-  AND (?6 IS NULL OR m.created_at <= ?6)
+WHERE mv.content LIKE '%' || ?1 || '%'
+  AND (?2 IS NULL OR m.guild_id = ?2)
+  AND (?3 IS NULL OR m.channel_id = ?3)
+  AND (?4 IS NULL OR m.created_at >= ?4)
+  AND (?5 IS NULL OR m.created_at <= ?5)
+  AND (
+    ?6 IS NULL
+    OR m.created_at < ?6
+    OR (m.created_at = ?6 AND m.id < ?7)
+  )
 ORDER BY m.created_at DESC, m.id DESC
-LIMIT ?
+LIMIT ?8
 `
 
 type SearchMessagesParams struct {
-	Query         sql.NullString `json:"query"`
-	GuildID       interface{}    `json:"guild_id"`
-	ChannelID     interface{}    `json:"channel_id"`
-	CreatedAfter  interface{}    `json:"created_after"`
-	CreatedBefore interface{}    `json:"created_before"`
-	Limit         int64          `json:"limit"`
+	Query           sql.NullString `json:"query"`
+	GuildID         interface{}    `json:"guild_id"`
+	ChannelID       interface{}    `json:"channel_id"`
+	CreatedAfter    interface{}    `json:"created_after"`
+	CreatedBefore   interface{}    `json:"created_before"`
+	CursorCreatedAt interface{}    `json:"cursor_created_at"`
+	CursorID        sql.NullString `json:"cursor_id"`
+	Limit           int64          `json:"limit"`
 }
 
 type SearchMessagesRow struct {
@@ -927,6 +1024,8 @@ func (q *Queries) SearchMessages(ctx context.Context, arg SearchMessagesParams) 
 		arg.ChannelID,
 		arg.CreatedAfter,
 		arg.CreatedBefore,
+		arg.CursorCreatedAt,
+		arg.CursorID,
 		arg.Limit,
 	)
 	if err != nil {

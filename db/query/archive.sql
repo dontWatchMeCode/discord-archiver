@@ -296,8 +296,23 @@ WHERE mv.content LIKE '%' || sqlc.arg('query') || '%'
   AND (sqlc.narg('channel_id') IS NULL OR m.channel_id = sqlc.narg('channel_id'))
   AND (sqlc.narg('created_after') IS NULL OR m.created_at >= sqlc.narg('created_after'))
   AND (sqlc.narg('created_before') IS NULL OR m.created_at <= sqlc.narg('created_before'))
+  AND (
+    sqlc.narg('cursor_created_at') IS NULL
+    OR m.created_at < sqlc.narg('cursor_created_at')
+    OR (m.created_at = sqlc.narg('cursor_created_at') AND m.id < sqlc.narg('cursor_id'))
+  )
 ORDER BY m.created_at DESC, m.id DESC
-LIMIT ?;
+LIMIT sqlc.arg('limit');
+
+-- name: GetChannelsByIDs :many
+SELECT id, guild_id, name, type, topic, updated_at
+FROM channels
+WHERE id IN (sqlc.slice('ids'));
+
+-- name: GetGuildsByIDs :many
+SELECT id, name, icon_url, updated_at
+FROM guilds
+WHERE id IN (sqlc.slice('ids'));
 
 -- name: GetUsersByIDs :many
 SELECT id, username, global_name, avatar_url, is_bot, updated_at
