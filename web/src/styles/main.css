@@ -70,7 +70,14 @@ button {
   border-radius: 16px;
   background: linear-gradient(180deg, #5865f2 0%, #4752c4 100%);
   transform: translateY(-1px);
+}
+
+.guild-rail-button:hover {
   box-shadow: 0 10px 30px rgba(88, 101, 242, 0.35);
+}
+
+.guild-rail-button.is-active {
+  box-shadow: none;
 }
 
 .guild-rail-button.is-utility {
@@ -95,6 +102,10 @@ button {
 .channel-row.is-active {
   background: rgba(255, 255, 255, 0.08);
   color: #f2f3f5;
+}
+
+.channel-row.is-active {
+  box-shadow: none;
 }
 
 .is-target-message {

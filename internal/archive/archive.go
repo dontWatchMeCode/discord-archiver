@@ -41,6 +41,7 @@ func Open(ctx context.Context, path string) (*Archive, error) {
 		func() error { return migrateAttachmentsMedia(ctx, database) },
 		func() error { return migrateIconsAvatars(ctx, database) },
 		func() error { return migrateDMMetadata(ctx, database) },
+		func() error { return migrateLinkPreviews(ctx, database) },
 		func() error { return migrateSortableTimestamps(ctx, database) },
 	}
 	for _, step := range steps {
@@ -187,6 +188,43 @@ func migrateDMMetadata(ctx context.Context, database *sql.DB) error {
 	})
 }
 
+func migrateLinkPreviews(ctx context.Context, database *sql.DB) error {
+	if err := execSchemaStatements(ctx, database, []schemaStatement{
+		{
+			name: "create link_previews table",
+			sql: `
+				CREATE TABLE IF NOT EXISTS link_previews (
+					url TEXT PRIMARY KEY,
+					canonical_url TEXT,
+					site_name TEXT,
+					title TEXT,
+					description TEXT,
+					image_url TEXT,
+					image_sha256 TEXT,
+					image_downloaded_at TEXT,
+					image_download_attempted_at TEXT,
+					fetched_at TEXT NOT NULL,
+					last_error TEXT
+				)
+			`,
+		},
+		{
+			name: "create link_previews index",
+			sql:  `CREATE INDEX IF NOT EXISTS idx_link_previews_fetched_at ON link_previews(fetched_at)`,
+		},
+	}); err != nil {
+		return err
+	}
+
+	for _, columnName := range []string{"image_sha256", "image_downloaded_at", "image_download_attempted_at"} {
+		if err := ensureColumn(ctx, database, "link_previews", columnName, "TEXT"); err != nil {
+			return fmt.Errorf("ensure link_previews.%s column: %w", columnName, err)
+		}
+	}
+
+	return nil
+}
+
 type timestampColumn struct {
 	table  string
 	column string
@@ -214,6 +252,9 @@ func migrateSortableTimestamps(ctx context.Context, database *sql.DB) error {
 		{table: "user_avatars", column: "download_attempted_at"},
 		{table: "channel_recipients", column: "last_seen_at"},
 		{table: "archive_meta", column: "updated_at"},
+		{table: "link_previews", column: "image_downloaded_at"},
+		{table: "link_previews", column: "image_download_attempted_at"},
+		{table: "link_previews", column: "fetched_at"},
 	}
 
 	for _, item := range columns {

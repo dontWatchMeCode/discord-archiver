@@ -7,8 +7,22 @@ const props = defineProps<{
   attachments?: AttachmentSummary[] | null
 }>()
 
+const emit = defineEmits<{
+  contentResize: []
+}>()
+
 const resolvedAttachments = computed(() => resolveMessageAttachments(props.attachments))
 const activeImage = ref<{ url: string; filename: string } | null>(null)
+
+function previewStyle(kind: 'image' | 'video') {
+  return {
+    aspectRatio: kind === 'video' ? '16 / 9' : '4 / 3',
+  }
+}
+
+function notifyContentResize() {
+  emit('contentResize')
+}
 
 function openLightbox(url: string, filename: string) {
   activeImage.value = { url, filename }
@@ -40,13 +54,14 @@ onBeforeUnmount(() => {
         v-if="attachment.kind === 'image'"
         type="button"
         class="message-attachment-media"
+        :style="previewStyle('image')"
         @click="openLightbox(attachment.url, attachment.filename)"
       >
-        <img :src="attachment.url" :alt="attachment.filename" loading="lazy" />
+        <img :src="attachment.url" :alt="attachment.filename" loading="lazy" @load="notifyContentResize" @error="notifyContentResize" />
       </button>
 
-      <div v-else-if="attachment.kind === 'video'" class="message-attachment-media">
-        <video :src="attachment.url" controls preload="metadata" />
+      <div v-else-if="attachment.kind === 'video'" class="message-attachment-media" :style="previewStyle('video')">
+        <video :src="attachment.url" controls preload="metadata" @loadedmetadata="notifyContentResize" @error="notifyContentResize" />
       </div>
 
       <audio
@@ -79,3 +94,88 @@ onBeforeUnmount(() => {
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+.message-attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.message-attachment-media {
+  position: relative;
+  display: block;
+  width: min(100%, 26rem);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 1rem;
+  background:
+    linear-gradient(135deg, rgba(88, 101, 242, 0.16), rgba(255, 255, 255, 0.04)),
+    rgba(0, 0, 0, 0.18);
+}
+
+.message-attachment-media img,
+.message-attachment-media video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.message-attachment-audio {
+  width: min(100%, 26rem);
+}
+
+.message-attachment-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: min(100%, 26rem);
+  padding: 0.875rem 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.message-attachment-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-attachment-file-meta {
+  color: #949ba4;
+  font-size: 0.875rem;
+}
+
+.message-lightbox {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  background: rgba(0, 0, 0, 0.82);
+  z-index: 60;
+}
+
+.message-lightbox-close {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: white;
+}
+
+.message-lightbox-image {
+  max-width: min(92vw, 80rem);
+  max-height: 88vh;
+  object-fit: contain;
+}
+</style>

@@ -28,13 +28,14 @@ type proxyRuntime struct {
 }
 
 type mediaOptions struct {
-	mediaDir    *string
-	delayMs     *int
-	retries     *int
-	intervalSec *int
-	userAgent   *string
-	skipIcons   *bool
-	skipAvatars *bool
+	mediaDir     *string
+	delayMs      *int
+	retries      *int
+	intervalSec  *int
+	userAgent    *string
+	skipPreviews *bool
+	skipIcons    *bool
+	skipAvatars  *bool
 }
 
 func main() {
@@ -158,13 +159,14 @@ func (r *proxyRuntime) Close() {
 
 func addMediaFlags(fs *flag.FlagSet) mediaOptions {
 	return mediaOptions{
-		mediaDir:    fs.String("media", defaultMediaPath(), "media directory path"),
-		delayMs:     fs.Int("delay", 100, "delay between downloads in milliseconds (0 for no delay)"),
-		retries:     fs.Int("retries", 1, "number of retry attempts per download (0 for no retries)"),
-		intervalSec: fs.Int("interval", 10, "watch interval in seconds"),
-		userAgent:   fs.String("user-agent", "", "custom user agent (empty for random browser UA)"),
-		skipIcons:   fs.Bool("skip-icons", false, "skip guild icon downloads"),
-		skipAvatars: fs.Bool("skip-avatars", false, "skip user avatar downloads"),
+		mediaDir:     fs.String("media", defaultMediaPath(), "media directory path"),
+		delayMs:      fs.Int("delay", 100, "delay between downloads in milliseconds (0 for no delay)"),
+		retries:      fs.Int("retries", 1, "number of retry attempts per download (0 for no retries)"),
+		intervalSec:  fs.Int("interval", 10, "watch interval in seconds"),
+		userAgent:    fs.String("user-agent", "", "custom user agent (empty for random browser UA)"),
+		skipPreviews: fs.Bool("skip-previews", false, "skip link preview image downloads"),
+		skipIcons:    fs.Bool("skip-icons", false, "skip guild icon downloads"),
+		skipAvatars:  fs.Bool("skip-avatars", false, "skip user avatar downloads"),
 	}
 }
 
@@ -200,6 +202,7 @@ func runMedia(args []string) {
 	watch := fs.Bool("watch", false, "continuously watch for new attachments")
 	orphan := fs.Bool("orphan", false, "list files on disk not in database")
 	gc := fs.Bool("gc", false, "delete orphaned files (files on disk not in database)")
+	clearPreviewImages := fs.Bool("clear-preview-images", false, "clear cached link preview images from the database and remove orphaned blobs")
 	fs.Parse(args)
 
 	logger := newLogger(false)
@@ -234,8 +237,18 @@ func runMedia(args []string) {
 		return
 	}
 
+	if *clearPreviewImages {
+		cleared, err := fetcher.ClearLinkPreviewImages(ctx)
+		if err != nil {
+			logger.Error("clear preview images failed", "error", err)
+			os.Exit(1)
+		}
+		fmt.Printf("cleared %d cached preview images\n", cleared)
+		return
+	}
+
 	if *watch {
-		runWatch(ctx, logger, fetcher, time.Duration(*mediaOpts.intervalSec)*time.Second, !*mediaOpts.skipIcons, !*mediaOpts.skipAvatars)
+		runWatch(ctx, logger, fetcher, time.Duration(*mediaOpts.intervalSec)*time.Second, !*mediaOpts.skipPreviews, !*mediaOpts.skipIcons, !*mediaOpts.skipAvatars)
 		return
 	}
 
@@ -248,7 +261,7 @@ func runMedia(args []string) {
 			os.Exit(1)
 		}
 	} else {
-		stats, err = fetchAll(ctx, logger, fetcher, !*mediaOpts.skipIcons, !*mediaOpts.skipAvatars)
+		stats, err = fetchAll(ctx, logger, fetcher, !*mediaOpts.skipPreviews, !*mediaOpts.skipIcons, !*mediaOpts.skipAvatars)
 		if err != nil {
 			logger.Error("fetch failed", "error", err)
 			os.Exit(1)
@@ -259,7 +272,7 @@ func runMedia(args []string) {
 		stats.Total, stats.Downloaded, stats.Skipped, stats.Failed)
 }
 
-func fetchAll(ctx context.Context, logger *slog.Logger, fetcher *media.Fetcher, includeIcons bool, includeAvatars bool) (media.FetchStats, error) {
+func fetchAll(ctx context.Context, logger *slog.Logger, fetcher *media.Fetcher, includePreviews bool, includeIcons bool, includeAvatars bool) (media.FetchStats, error) {
 	var total media.FetchStats
 
 	stats, err := fetcher.FetchPending(ctx)
@@ -267,6 +280,15 @@ func fetchAll(ctx context.Context, logger *slog.Logger, fetcher *media.Fetcher, 
 		return total, fmt.Errorf("fetch attachments: %w", err)
 	}
 	addFetchStats(&total, stats)
+
+	if includePreviews {
+		stats, err = fetcher.FetchLinkPreviewImages(ctx)
+		if err != nil {
+			logger.Warn("fetch link preview images failed", "error", err)
+		} else {
+			addFetchStats(&total, stats)
+		}
+	}
 
 	if includeIcons {
 		stats, err = fetcher.FetchGuildIcons(ctx)
@@ -333,7 +355,7 @@ func runServe(args []string) {
 	}()
 
 	logger.Info("starting media watcher", "interval", fmt.Sprintf("%ds", *mediaOpts.intervalSec))
-	runWatch(ctx, logger, fetcher, time.Duration(*mediaOpts.intervalSec)*time.Second, !*mediaOpts.skipIcons, !*mediaOpts.skipAvatars)
+	runWatch(ctx, logger, fetcher, time.Duration(*mediaOpts.intervalSec)*time.Second, !*mediaOpts.skipPreviews, !*mediaOpts.skipIcons, !*mediaOpts.skipAvatars)
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
@@ -345,9 +367,9 @@ func runServe(args []string) {
 	}
 }
 
-func runWatch(ctx context.Context, logger *slog.Logger, fetcher *media.Fetcher, interval time.Duration, includeIcons bool, includeAvatars bool) {
+func runWatch(ctx context.Context, logger *slog.Logger, fetcher *media.Fetcher, interval time.Duration, includePreviews bool, includeIcons bool, includeAvatars bool) {
 	for {
-		stats, err := fetchAll(ctx, logger, fetcher, includeIcons, includeAvatars)
+		stats, err := fetchAll(ctx, logger, fetcher, includePreviews, includeIcons, includeAvatars)
 		if err != nil {
 			logger.Error("fetch failed", "error", err)
 		} else if stats.Total > 0 {

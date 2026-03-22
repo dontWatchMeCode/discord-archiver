@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -282,28 +283,142 @@ func TestArchiveAPIEndpoints(t *testing.T) {
 	}
 }
 
-func TestArchiveAPIDocs(t *testing.T) {
+func TestMessageLinkPreviewsIncludedInAPIResponses(t *testing.T) {
+	t.Parallel()
+
+	store := newTestArchive(t)
+	seedArchive(t, store)
+	insertMessage(t, store.Queries, "message-link", "channel-dm", "", "user-2", "look https://x.com/example/status/123", "2026-03-21T10:14:00Z")
+	insertLinkPreview(t, store, "https://x.com/example/status/123", "https://x.com/example/status/123", "X", "Example post", "Preview description", "https://cdn.example/preview.png")
+
+	server := httptest.NewServer(NewHandler(slog.Default(), store, t.TempDir()))
+	t.Cleanup(server.Close)
+
+	listResp := readJSON[tListMessagesResponse](t, server.URL+"/api/channels/channel-dm/messages?limit=10")
+	var linkedMessage *tMessageSummary
+	for i := range listResp.Messages {
+		if listResp.Messages[i].ID == "message-link" {
+			linkedMessage = &listResp.Messages[i]
+			break
+		}
+	}
+	if linkedMessage == nil {
+		t.Fatal("expected linked message in channel response")
+	}
+	if len(linkedMessage.LinkPreviews) != 1 {
+		t.Fatalf("expected 1 link preview, got %d", len(linkedMessage.LinkPreviews))
+	}
+	if linkedMessage.LinkPreviews[0].Title == nil || *linkedMessage.LinkPreviews[0].Title != "Example post" {
+		t.Fatalf("expected link preview title, got %+v", linkedMessage.LinkPreviews[0])
+	}
+	if linkedMessage.LinkPreviews[0].ImageURL != nil {
+		t.Fatalf("expected uncached preview image URL to be omitted, got %v", linkedMessage.LinkPreviews[0].ImageURL)
+	}
+
+	searchResp := readJSON[tSearchMessagesResponse](t, server.URL+"/api/messages/search?query=look&limit=10")
+	if len(searchResp.Results) == 0 {
+		t.Fatal("expected search results")
+	}
+	if len(searchResp.Results[0].Message.LinkPreviews) == 0 {
+		t.Fatal("expected search result to include link previews")
+	}
+}
+
+func TestMessageLinkPreviewImageUsesLocalMediaURLWhenCached(t *testing.T) {
+	t.Parallel()
+
+	store := newTestArchive(t)
+	seedArchive(t, store)
+	insertMessage(t, store.Queries, "message-link-local", "channel-dm", "", "user-2", "look https://x.com/example/status/999", "2026-03-21T10:15:00Z")
+	insertLinkPreview(t, store, "https://x.com/example/status/999", "https://x.com/example/status/999", "X", "Cached post", "Preview description", "https://cdn.example/preview-local.png")
+
+	mediaDir := t.TempDir()
+	previewPath := filepath.Join(mediaDir, "sha256", "pr", "previewhash")
+	if err := os.MkdirAll(filepath.Dir(previewPath), 0o755); err != nil {
+		t.Fatalf("create preview dir: %v", err)
+	}
+	if err := os.WriteFile(previewPath, []byte("preview-bytes"), 0o644); err != nil {
+		t.Fatalf("write preview file: %v", err)
+	}
+	if _, err := store.DB.ExecContext(context.Background(), `
+		UPDATE link_previews
+		SET image_sha256 = ?, image_downloaded_at = ?
+		WHERE url = ?
+	`, "previewhash", "2026-03-21T10:15:05Z", "https://x.com/example/status/999"); err != nil {
+		t.Fatalf("mark preview image cached: %v", err)
+	}
+
+	server := httptest.NewServer(NewHandler(slog.Default(), store, mediaDir))
+	t.Cleanup(server.Close)
+
+	listResp := readJSON[tListMessagesResponse](t, server.URL+"/api/channels/channel-dm/messages?limit=10")
+	for _, msg := range listResp.Messages {
+		if msg.ID != "message-link-local" {
+			continue
+		}
+		if len(msg.LinkPreviews) != 1 {
+			t.Fatalf("expected 1 link preview, got %d", len(msg.LinkPreviews))
+		}
+		if msg.LinkPreviews[0].ImageURL == nil || *msg.LinkPreviews[0].ImageURL != "/media/sha256/pr/previewhash" {
+			t.Fatalf("expected local preview image URL, got %v", msg.LinkPreviews[0].ImageURL)
+		}
+		return
+	}
+
+	t.Fatal("expected linked message with cached preview image")
+}
+
+func TestFetchLinkPreviewParsesOpenGraphMetadata(t *testing.T) {
+	t.Parallel()
+
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, `<!doctype html>
+<html>
+  <head>
+    <meta property="og:title" content="Preview Title">
+    <meta property="og:description" content="Preview body">
+    <meta property="og:site_name" content="Example Site">
+    <meta property="og:image" content="https://cdn.example/image.png">
+    <meta property="og:url" content="https://example.com/posts/123">
+  </head>
+  <body>Hello</body>
+</html>`)
+	}))
+	t.Cleanup(remote.Close)
+
+	svc := &service{
+		logger:        slog.Default(),
+		previewClient: remote.Client(),
+	}
+
+	preview, err := svc.fetchLinkPreview(context.Background(), remote.URL)
+	if err != nil {
+		t.Fatalf("fetch link preview: %v", err)
+	}
+	if preview.Title != "Preview Title" {
+		t.Fatalf("expected title, got %q", preview.Title)
+	}
+	if preview.Description != "Preview body" {
+		t.Fatalf("expected description, got %q", preview.Description)
+	}
+	if preview.SiteName != "Example Site" {
+		t.Fatalf("expected site name, got %q", preview.SiteName)
+	}
+	if preview.ImageURL != "https://cdn.example/image.png" {
+		t.Fatalf("expected image URL, got %q", preview.ImageURL)
+	}
+	if preview.CanonicalURL != "https://example.com/posts/123" {
+		t.Fatalf("expected canonical URL, got %q", preview.CanonicalURL)
+	}
+}
+
+func TestArchiveOpenAPI(t *testing.T) {
 	t.Parallel()
 
 	store := newTestArchive(t)
 	server := httptest.NewServer(NewHandler(slog.Default(), store, t.TempDir()))
 	t.Cleanup(server.Close)
-
-	docsResp, err := http.Get(server.URL + "/api/docs")
-	if err != nil {
-		t.Fatalf("get docs: %v", err)
-	}
-	defer docsResp.Body.Close()
-	if docsResp.StatusCode != http.StatusOK {
-		t.Fatalf("expected docs status 200, got %d", docsResp.StatusCode)
-	}
-	docsBody, err := io.ReadAll(docsResp.Body)
-	if err != nil {
-		t.Fatalf("read docs body: %v", err)
-	}
-	if !strings.Contains(string(docsBody), "@stoplight/elements") {
-		t.Fatalf("expected docs UI markup in /docs response")
-	}
 
 	openAPIResp, err := http.Get(server.URL + "/api/openapi.json")
 	if err != nil {
@@ -411,22 +526,71 @@ func TestWebUISecurityHeadersOnlyOnFrontendRoutes(t *testing.T) {
 	}
 }
 
-func TestMissingAssetsPlaceholder(t *testing.T) {
+func TestMissingFrontendAssetReturns404(t *testing.T) {
 	t.Parallel()
 
 	store := newTestArchive(t)
 	server := httptest.NewServer(NewHandler(slog.Default(), store, t.TempDir()))
 	t.Cleanup(server.Close)
 
-	apiDocsResp, err := http.Get(server.URL + "/api/docs")
+	resp, err := http.Get(server.URL + "/assets/does-not-exist.js")
 	if err != nil {
-		t.Fatalf("get api docs: %v", err)
+		t.Fatalf("get missing asset: %v", err)
 	}
-	defer apiDocsResp.Body.Close()
+	defer resp.Body.Close()
 
-	if apiDocsResp.StatusCode != http.StatusOK {
-		t.Fatalf("expected /api/docs to still work when assets missing, got %d", apiDocsResp.StatusCode)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected missing asset to return 404, got %d", resp.StatusCode)
 	}
+
+	assertWebUISecurityHeaders(t, resp.Header)
+}
+
+func TestFrontendAssetGetsJavaScriptContentType(t *testing.T) {
+	t.Parallel()
+
+	store := newTestArchive(t)
+	server := httptest.NewServer(NewHandler(slog.Default(), store, t.TempDir()))
+	t.Cleanup(server.Close)
+
+	indexResp, err := http.Get(server.URL + "/")
+	if err != nil {
+		t.Fatalf("get frontend index: %v", err)
+	}
+	indexBody, err := io.ReadAll(indexResp.Body)
+	indexResp.Body.Close()
+	if err != nil {
+		t.Fatalf("read frontend index: %v", err)
+	}
+	match := regexp.MustCompile(`/assets/[^"']+\.js`).FindString(string(indexBody))
+	if match == "" {
+		t.Fatalf("expected frontend index to reference a js asset")
+	}
+
+	resp, err := http.Get(server.URL + match)
+	if err != nil {
+		t.Fatalf("get frontend asset: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected frontend asset to return 200, got %d", resp.StatusCode)
+	}
+
+	got := resp.Header.Get("Content-Type")
+	if !strings.Contains(got, "javascript") {
+		t.Fatalf("expected javascript content type, got %q", got)
+	}
+
+	assertWebUISecurityHeaders(t, resp.Header)
+}
+
+func TestMissingAssetsPlaceholder(t *testing.T) {
+	t.Parallel()
+
+	store := newTestArchive(t)
+	server := httptest.NewServer(NewHandler(slog.Default(), store, t.TempDir()))
+	t.Cleanup(server.Close)
 
 	apiOpenAPIResp, err := http.Get(server.URL + "/api/openapi.json")
 	if err != nil {
@@ -449,6 +613,58 @@ func TestMissingAssetsPlaceholder(t *testing.T) {
 	}
 }
 
+func TestAPIDocsRouteRemoved(t *testing.T) {
+	t.Parallel()
+
+	store := newTestArchive(t)
+	server := httptest.NewServer(NewHandler(slog.Default(), store, t.TempDir()))
+	t.Cleanup(server.Close)
+
+	resp, err := http.Get(server.URL + "/api/docs")
+	if err != nil {
+		t.Fatalf("get removed api docs: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected /api/docs to return 404, got %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Security-Policy"); got != "" {
+		t.Fatalf("expected removed docs route to omit Content-Security-Policy, got %q", got)
+	}
+}
+
+func TestDocsEmbedRoute(t *testing.T) {
+	t.Parallel()
+
+	store := newTestArchive(t)
+	server := httptest.NewServer(NewHandler(slog.Default(), store, t.TempDir()))
+	t.Cleanup(server.Close)
+
+	resp, err := http.Get(server.URL + docsEmbedRoute)
+	if err != nil {
+		t.Fatalf("get docs embed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected docs embed to return 200, got %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read docs embed body: %v", err)
+	}
+	if !strings.Contains(string(body), "@stoplight/elements") {
+		t.Fatalf("expected docs embed to include Stoplight markup")
+	}
+	if got := resp.Header.Get("Content-Security-Policy"); got != docsEmbedCSP {
+		t.Fatalf("expected docs embed Content-Security-Policy %q, got %q", docsEmbedCSP, got)
+	}
+	if got := resp.Header.Get("X-Frame-Options"); got != "SAMEORIGIN" {
+		t.Fatalf("expected docs embed X-Frame-Options SAMEORIGIN, got %q", got)
+	}
+}
+
 func TestMissingAssetsPlaceholderContent(t *testing.T) {
 	t.Parallel()
 
@@ -456,7 +672,7 @@ func TestMissingAssetsPlaceholderContent(t *testing.T) {
 		"Frontend Assets Not Built",
 		"embedded frontend assets have not been built or embedded",
 		"development purposes only",
-		"/api/docs",
+		"/api/openapi.yaml",
 		"/api/openapi.json",
 		"make build",
 	}
@@ -600,11 +816,21 @@ type tAttachmentSummary struct {
 	LocalPath           *string `json:"local_path,omitempty"`
 }
 
+type tLinkPreviewSummary struct {
+	URL          string  `json:"url"`
+	CanonicalURL *string `json:"canonical_url,omitempty"`
+	SiteName     *string `json:"site_name,omitempty"`
+	Title        *string `json:"title,omitempty"`
+	Description  *string `json:"description,omitempty"`
+	ImageURL     *string `json:"image_url,omitempty"`
+}
+
 type tMessageSummary struct {
-	ID          string               `json:"id"`
-	Content     string               `json:"content"`
-	Author      *tAuthorSummary      `json:"author,omitempty"`
-	Attachments []tAttachmentSummary `json:"attachments"`
+	ID           string                `json:"id"`
+	Content      string                `json:"content"`
+	Author       *tAuthorSummary       `json:"author,omitempty"`
+	Attachments  []tAttachmentSummary  `json:"attachments"`
+	LinkPreviews []tLinkPreviewSummary `json:"link_previews,omitempty"`
 }
 
 type tListMessagesResponse struct {
@@ -894,5 +1120,17 @@ func insertMessageVersion(t *testing.T, queries *db.Queries, messageID string, c
 		RawJson:         `{"id":"` + messageID + `"}`,
 	}); err != nil {
 		t.Fatalf("insert message version %s: %v", messageID, err)
+	}
+}
+
+func insertLinkPreview(t *testing.T, store *archive.Archive, rawURL string, canonicalURL string, siteName string, title string, description string, imageURL string) {
+	t.Helper()
+
+	_, err := store.DB.ExecContext(context.Background(), `
+		INSERT INTO link_previews (url, canonical_url, site_name, title, description, image_url, fetched_at, last_error)
+		VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+	`, rawURL, canonicalURL, siteName, title, description, imageURL, "2026-03-21T10:14:05Z")
+	if err != nil {
+		t.Fatalf("insert link preview %s: %v", rawURL, err)
 	}
 }

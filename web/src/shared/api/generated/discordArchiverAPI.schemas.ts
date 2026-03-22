@@ -106,6 +106,39 @@ export interface HealthResponseBody {
   status: string;
 }
 
+export interface LinkPreviewSummary {
+  /** Canonical URL reported by the remote site when one is available. */
+  canonical_url?: string;
+  /** Preview description for the linked page. */
+  description?: string;
+  /** Preview image URL when provided by the remote site. */
+  image_url?: string;
+  /** Site or provider name from Open Graph or Twitter card metadata. */
+  site_name?: string;
+  /** Preview title for the linked page. */
+  title?: string;
+  /** Original URL extracted from the message content. */
+  url: string;
+}
+
+/**
+ * Page of archived media items in reverse chronological order.
+ */
+export type ListMediaResponseBodyItems = MediaItem[] | null;
+
+export interface ListMediaResponseBody {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /** Page of archived media items in reverse chronological order. */
+  items: ListMediaResponseBodyItems;
+  /** Cursor attachment ID for the next page. Omitted if no more results. */
+  next_cursor_attachment_id?: string;
+  /** Cursor timestamp for the next page. Omitted if no more results. */
+  next_cursor_created_at?: string;
+  /** Cursor message ID for the next page. Omitted if no more results. */
+  next_cursor_message_id?: string;
+}
+
 /**
  * Page of message summaries in reverse chronological order.
  */
@@ -120,6 +153,23 @@ export interface ListMessagesResponseBody {
   next_cursor_created_at?: string;
   /** Cursor message ID for the next page. Omitted if no more results. */
   next_cursor_id?: string;
+}
+
+export interface MediaItem {
+  /** Archived media attachment. */
+  attachment: AttachmentSummary;
+  /** Author data when the source message author exists. */
+  author?: AuthorSummary;
+  /** Channel that contains the media attachment. */
+  channel: ChannelSummary;
+  /** Latest stored message content for the source message. */
+  content: string;
+  /** Message creation timestamp. */
+  created_at: string;
+  /** Guild context for the media attachment when the channel belongs to a guild. */
+  guild?: GuildSummary;
+  /** Message that contains the media attachment. */
+  message_id: string;
 }
 
 export interface MessageDetailResponseBody {
@@ -137,6 +187,11 @@ export interface MessageDetailResponseBody {
  * List of attachments for this message.
  */
 export type MessageSummaryAttachments = AttachmentSummary[] | null;
+
+/**
+ * Cached link previews extracted from URLs in the latest message content.
+ */
+export type MessageSummaryLinkPreviews = LinkPreviewSummary[] | null;
 
 /**
  * Resolved users mentioned in the message content, in appearance order.
@@ -168,6 +223,8 @@ export interface MessageSummary {
   id: string;
   /** When the archiver last observed the message. */
   last_seen_at: string;
+  /** Cached link previews extracted from URLs in the latest message content. */
+  link_previews?: MessageSummaryLinkPreviews;
   /** Resolved users mentioned in the message content, in appearance order. */
   mentions?: MessageSummaryMentions;
 }
@@ -230,6 +287,25 @@ cursor_id?: string;
 export type ListChannelRecipients200 = AuthorSummary[] | null;
 
 export type ListGuilds200 = GuildSummary[] | null;
+
+export type ListMediaParams = {
+/**
+ * Maximum number of media items to return. Defaults to 50 and caps at 200.
+ */
+limit?: number;
+/**
+ * Timestamp cursor for pagination. Get from next_cursor_created_at of previous response.
+ */
+cursor_created_at?: string;
+/**
+ * Message ID cursor for pagination. Get from next_cursor_message_id of previous response.
+ */
+cursor_message_id?: string;
+/**
+ * Attachment ID cursor for pagination. Get from next_cursor_attachment_id of previous response.
+ */
+cursor_attachment_id?: string;
+};
 
 export type SearchMessagesParams = {
 /**

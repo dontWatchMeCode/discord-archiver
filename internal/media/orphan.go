@@ -2,6 +2,7 @@ package media
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"io/fs"
 	"os"
@@ -17,7 +18,7 @@ type OrphanStats struct {
 func (f *Fetcher) FindOrphans(ctx context.Context) (OrphanStats, error) {
 	stats := OrphanStats{}
 
-	dbHashes, err := f.queries.GetAllSha256(ctx)
+	dbHashes, err := f.loadAllSHA256(ctx)
 	if err != nil {
 		return stats, fmt.Errorf("get all sha256: %w", err)
 	}
@@ -55,6 +56,35 @@ func (f *Fetcher) FindOrphans(ctx context.Context) (OrphanStats, error) {
 	}
 
 	return stats, nil
+}
+
+func (f *Fetcher) loadAllSHA256(ctx context.Context) ([]sql.NullString, error) {
+	rows, err := f.db.QueryContext(ctx, `
+		SELECT sha256 FROM attachments WHERE sha256 IS NOT NULL AND sha256 != ''
+		UNION
+		SELECT sha256 FROM guild_icons WHERE sha256 IS NOT NULL AND sha256 != ''
+		UNION
+		SELECT sha256 FROM user_avatars WHERE sha256 IS NOT NULL AND sha256 != ''
+		UNION
+		SELECT image_sha256 FROM link_previews WHERE image_sha256 IS NOT NULL AND image_sha256 != ''
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var hashes []sql.NullString
+	for rows.Next() {
+		var hash sql.NullString
+		if err := rows.Scan(&hash); err != nil {
+			return nil, err
+		}
+		hashes = append(hashes, hash)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return hashes, nil
 }
 
 func (f *Fetcher) RemoveOrphans(ctx context.Context) (int, error) {

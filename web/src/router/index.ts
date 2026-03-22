@@ -22,6 +22,16 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/pages/SearchPage.vue'),
   },
   {
+    path: '/guilds/:guildId/media',
+    name: 'media',
+    component: () => import('@/pages/MediaPage.vue'),
+  },
+  {
+    path: '/guilds/:guildId/docs',
+    name: 'docs',
+    component: () => import('@/pages/DocsPage.vue'),
+  },
+  {
     path: '/:pathMatch(.*)*',
     name: 'not-found',
     component: () => import('@/pages/NotFoundPage.vue'),

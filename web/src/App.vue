@@ -30,7 +30,7 @@ const currentChannelId = computed(() => {
   return typeof channelId === 'string' ? channelId : null
 })
 
-const isSearchRoute = computed(() => route.name === 'search')
+const isUtilityRoute = computed(() => route.name === 'search' || route.name === 'media' || route.name === 'docs')
 
 function guildBadgeLabel(name: string) {
   return name
@@ -81,6 +81,28 @@ function openChannel(channelId: string) {
 function openSearch() {
   router.push({
     name: 'search',
+    params: {
+      guildId: currentGuildId.value,
+    },
+  })
+
+  closeDrawer()
+}
+
+function openMedia() {
+  router.push({
+    name: 'media',
+    params: {
+      guildId: currentGuildId.value,
+    },
+  })
+
+  closeDrawer()
+}
+
+function openDocs() {
+  router.push({
+    name: 'docs',
     params: {
       guildId: currentGuildId.value,
     },
@@ -143,7 +165,13 @@ watch(currentGuildId, (guildId) => {
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z" />
               </svg>
             </button>
-            <a href="/api/docs" target="_blank" class="guild-rail-button is-utility" title="API Docs">
+            <button class="guild-rail-button is-utility" title="Media" @click="openMedia">
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" class="h-5 w-5 stroke-current">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3.75 7.5A2.25 2.25 0 016 5.25h12A2.25 2.25 0 0120.25 7.5v9A2.25 2.25 0 0118 18.75H6a2.25 2.25 0 01-2.25-2.25v-9z" />
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7.5 15l3.2-3.2a1.5 1.5 0 012.121 0L16.5 15.5m-7.5-5.75h.008v.008H9V9.75z" />
+              </svg>
+            </button>
+            <button class="guild-rail-button is-utility" title="API Docs" @click="openDocs">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" class="h-5 w-5 stroke-current">
                 <path
                   stroke-linecap="round"
@@ -152,12 +180,12 @@ watch(currentGuildId, (guildId) => {
                   d="M16 3.75H8A2.25 2.25 0 005.75 6v12A2.25 2.25 0 008 20.25h8A2.25 2.25 0 0018.25 18V6A2.25 2.25 0 0016 3.75zM8.75 8.25h6.5m-6.5 3.5h6.5m-6.5 3.5h4"
                 />
               </svg>
-            </a>
+            </button>
           </div>
         </aside>
 
         <section class="flex min-w-0 flex-1 overflow-hidden">
-          <aside class="hidden min-h-0 w-[280px] shrink-0 overflow-hidden border-r border-white/5 bg-[#2b2d31] lg:flex lg:flex-col">
+          <aside v-if="!isUtilityRoute" class="hidden min-h-0 w-[280px] shrink-0 overflow-hidden border-r border-white/5 bg-[#2b2d31] lg:flex lg:flex-col">
             <div class="sticky top-0 z-20 shrink-0 border-b border-white/5 bg-[#2b2d31] px-4 py-4 shadow-[0_1px_0_rgba(255,255,255,0.03)]">
               <p class="text-[11px] font-semibold uppercase tracking-[0.28em] text-[#949ba4]">Workspace</p>
               <div class="mt-2">
@@ -179,7 +207,7 @@ watch(currentGuildId, (guildId) => {
                   v-for="channel in currentChannels"
                   :key="channel.id"
                   class="channel-row"
-                  :class="{ 'is-active': currentChannelId === channel.id && !isSearchRoute }"
+                  :class="{ 'is-active': currentChannelId === channel.id && !isUtilityRoute }"
                   @click="openChannel(channel.id)"
                 >
                   <img
@@ -229,7 +257,8 @@ watch(currentGuildId, (guildId) => {
             <p class="truncate text-base font-semibold text-white">{{ currentGuild?.name ?? 'Archive' }}</p>
             <div class="mt-3 flex gap-2">
               <button class="rounded-xl bg-white/5 px-3 py-2 text-xs font-medium text-[#f2f3f5]" @click="openSearch">Search</button>
-              <a href="/api/docs" target="_blank" class="rounded-xl bg-white/5 px-3 py-2 text-xs font-medium text-[#f2f3f5]">API Docs</a>
+              <button class="rounded-xl bg-white/5 px-3 py-2 text-xs font-medium text-[#f2f3f5]" @click="openMedia">Media</button>
+              <button class="rounded-xl bg-white/5 px-3 py-2 text-xs font-medium text-[#f2f3f5]" @click="openDocs">API Docs</button>
             </div>
           </div>
 
@@ -238,9 +267,9 @@ watch(currentGuildId, (guildId) => {
               v-for="channel in currentChannels"
               :key="channel.id"
               class="channel-row"
-              :class="{ 'is-active': currentChannelId === channel.id && !isSearchRoute }"
-              @click="openChannel(channel.id)"
-            >
+               :class="{ 'is-active': currentChannelId === channel.id && !isUtilityRoute }"
+               @click="openChannel(channel.id)"
+             >
               <img
                 v-if="channelDisplayIconUrl(channel)"
                 :src="channelDisplayIconUrl(channel)"

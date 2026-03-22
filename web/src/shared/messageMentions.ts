@@ -3,8 +3,9 @@ import type { AuthorSummary, MessageSummary } from '@/shared/api'
 export type MessageFragment =
   | { type: 'text'; value: string }
   | { type: 'mention'; value: string; userId: string; author?: AuthorSummary }
+  | { type: 'link'; value: string; href: string }
 
-const mentionPattern = /<@!?(\d+)>/g
+const tokenPattern = /<@!?(\d+)>|https?:\/\/[^\s<]+/g
 
 export function buildAuthorLookup(authors: Array<AuthorSummary | undefined>) {
   const lookup = new Map<string, AuthorSummary>()
@@ -52,22 +53,38 @@ export function messageFragments(content: string, authorLookup: Map<string, Auth
   const fragments: MessageFragment[] = []
   let lastIndex = 0
 
-  for (const match of content.matchAll(mentionPattern)) {
+  for (const match of content.matchAll(tokenPattern)) {
     const matchText = match[0]
-    const userId = match[1]
     const matchIndex = match.index ?? 0
 
     if (matchIndex > lastIndex) {
       fragments.push({ type: 'text', value: content.slice(lastIndex, matchIndex) })
     }
 
-    const author = authorLookup.get(userId)
-    fragments.push({
-      type: 'mention',
-      value: author ? authorDisplayName(author) : matchText,
-      userId,
-      author,
-    })
+    if (matchText.startsWith('<@')) {
+      const userId = match[1]
+      const author = authorLookup.get(userId)
+
+      fragments.push({
+        type: 'mention',
+        value: author ? authorDisplayName(author) : matchText,
+        userId,
+        author,
+      })
+    } else {
+      const { href, text } = splitTrailingPunctuation(matchText)
+
+      fragments.push({
+        type: 'link',
+        value: text,
+        href,
+      })
+
+      if (text.length < matchText.length) {
+        fragments.push({ type: 'text', value: matchText.slice(text.length) })
+      }
+    }
+
     lastIndex = matchIndex + matchText.length
   }
 
@@ -84,4 +101,17 @@ export function mentionAvatarUrl(fragment: MessageFragment) {
 
 export function mentionInitial(fragment: MessageFragment) {
   return fragment.value.slice(0, 1).toUpperCase()
+}
+
+function splitTrailingPunctuation(value: string) {
+  let end = value.length
+
+  while (end > 0 && '.,!?;:'.includes(value[end - 1])) {
+    end -= 1
+  }
+
+  return {
+    href: value.slice(0, end),
+    text: value.slice(0, end),
+  }
 }

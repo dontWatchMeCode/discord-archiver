@@ -108,3 +108,20 @@ CREATE TABLE IF NOT EXISTS archive_meta (
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS link_previews (
+    url TEXT PRIMARY KEY,
+    canonical_url TEXT,
+    site_name TEXT,
+    title TEXT,
+    description TEXT,
+    image_url TEXT,
+    image_sha256 TEXT,
+    image_downloaded_at TEXT,
+    image_download_attempted_at TEXT,
+    fetched_at TEXT NOT NULL,
+    last_error TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_link_previews_fetched_at
+ON link_previews(fetched_at);

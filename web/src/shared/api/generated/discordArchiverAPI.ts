@@ -19,6 +19,8 @@ import type {
   ListChannels200,
   ListChannelsParams,
   ListGuilds200,
+  ListMediaParams,
+  ListMediaResponseBody,
   ListMessagesResponseBody,
   MessageDetailResponseBody,
   SearchMessagesParams,
@@ -95,6 +97,20 @@ const health = <TData = AxiosResponse<HealthResponseBody>>(
   }
 
 /**
+ * Returns paginated image, video, and audio attachments across the archive without search.
+ * @summary List archived media attachments
+ */
+const listMedia = <TData = AxiosResponse<ListMediaResponseBody>>(
+    params?: ListMediaParams, options?: AxiosRequestConfig
+ ): Promise<TData> => {
+    return axios.default.get(
+      `/api/media`,{
+    ...options,
+        params: {...params, ...options?.params},}
+    );
+  }
+
+/**
  * Searches the latest stored content for each archived message with optional guild, channel, date, and cursor filters.
  * @summary Search latest message content across the archive
  */
@@ -142,12 +158,13 @@ const getCurrentUser = <TData = AxiosResponse<AuthorSummary>>(
     );
   }
 
-return {listChannels,listChannelMessages,listChannelRecipients,listGuilds,health,searchMessages,getMessage,getStats,getCurrentUser}};
+return {listChannels,listChannelMessages,listChannelRecipients,listGuilds,health,listMedia,searchMessages,getMessage,getStats,getCurrentUser}};
 export type ListChannelsResult = AxiosResponse<ListChannels200>
 export type ListChannelMessagesResult = AxiosResponse<ListMessagesResponseBody>
 export type ListChannelRecipientsResult = AxiosResponse<ListChannelRecipients200>
 export type ListGuildsResult = AxiosResponse<ListGuilds200>
 export type HealthResult = AxiosResponse<HealthResponseBody>
+export type ListMediaResult = AxiosResponse<ListMediaResponseBody>
 export type SearchMessagesResult = AxiosResponse<SearchMessagesResponseBody>
 export type GetMessageResult = AxiosResponse<MessageDetailResponseBody>
 export type GetStatsResult = AxiosResponse<StatsResponseBody>

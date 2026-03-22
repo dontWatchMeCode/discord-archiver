@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, type SearchMessageResult } from '@/shared/api'
-import { authorDisplayName, buildMessageAuthorLookup, mentionAvatarUrl, mentionInitial, messageFragments } from '@/shared/messageMentions'
+import { authorDisplayName, buildMessageAuthorLookup, messageFragments } from '@/shared/messageMentions'
 import MessageAttachments from '@/shared/components/MessageAttachments.vue'
+import MessageLinkPreviews from '@/shared/components/MessageLinkPreviews.vue'
 import { DM_GUILD_ID } from '@/shared/composables/useArchiveData'
 
 const router = useRouter()
@@ -15,6 +16,7 @@ const searched = ref(false)
 const includeGuilds = ref(true)
 const includeDMs = ref(true)
 let searchDebounce: ReturnType<typeof setTimeout> | null = null
+let previewRefreshTimer: ReturnType<typeof setTimeout> | null = null
 
 const authorLookup = computed(() => buildMessageAuthorLookup(results.value.map((result) => result.message)))
 const filteredResults = computed(() => results.value.filter((result) => {
@@ -31,6 +33,54 @@ const filteredResults = computed(() => results.value.filter((result) => {
 
 function fragmentsForResult(result: SearchMessageResult) {
   return messageFragments(result.message.content, authorLookup.value)
+}
+
+function resultHasPendingPreview(result: SearchMessageResult) {
+  return Boolean(result.message.link_previews?.some((preview) => !preview.image_url))
+}
+
+function schedulePreviewRefresh() {
+  if (previewRefreshTimer) {
+    clearTimeout(previewRefreshTimer)
+    previewRefreshTimer = null
+  }
+
+  if (!query.value.trim() || loading.value || document.visibilityState !== 'visible') {
+    return
+  }
+
+  if (!results.value.some(resultHasPendingPreview)) {
+    return
+  }
+
+  previewRefreshTimer = setTimeout(() => {
+    void refreshPendingPreviews()
+  }, 5000)
+}
+
+async function refreshPendingPreviews() {
+  const trimmedQuery = query.value.trim()
+  if (!trimmedQuery || document.visibilityState !== 'visible') {
+    return
+  }
+
+  try {
+    const response = await api.searchMessages({
+      query: trimmedQuery,
+      limit: 50,
+    })
+    const refreshedById = new Map((response.data.results ?? []).map((result) => [result.message.id, result]))
+    results.value = results.value.map((result) => {
+      const refreshed = refreshedById.get(result.message.id)
+      return refreshed
+        ? { ...result, message: { ...result.message, link_previews: refreshed.message.link_previews ?? [] } }
+        : result
+    })
+  } catch {
+    // Ignore transient preview refresh failures.
+  } finally {
+    schedulePreviewRefresh()
+  }
 }
 
 function openResultChannel(result: SearchMessageResult) {
@@ -66,6 +116,18 @@ async function handleSearch() {
   }
 }
 
+onBeforeUnmount(() => {
+  if (searchDebounce) {
+    clearTimeout(searchDebounce)
+  }
+
+  if (previewRefreshTimer) {
+    clearTimeout(previewRefreshTimer)
+  }
+
+  document.removeEventListener('visibilitychange', schedulePreviewRefresh)
+})
+
 watch(query, (value) => {
   if (searchDebounce) {
     clearTimeout(searchDebounce)
@@ -82,6 +144,12 @@ watch(query, (value) => {
     void handleSearch()
   }, 250)
 })
+
+watch(results, () => {
+  schedulePreviewRefresh()
+}, { deep: true })
+
+document.addEventListener('visibilitychange', schedulePreviewRefresh)
 </script>
 
 <template>
@@ -93,43 +161,43 @@ watch(query, (value) => {
           <h1 class="text-2xl font-semibold text-white">Search everything</h1>
           <p class="mt-1 text-sm text-[#949ba4]">Search across all archived guilds and DMs, then toggle which results stay visible.</p>
         </div>
+        <div class="inline-flex gap-1 rounded-xl border border-white/[0.08] bg-[#232428] p-1">
+          <button
+            class="rounded-lg px-3 py-1.5 text-sm font-medium transition"
+            :class="includeGuilds ? 'bg-[#5865f2] text-white' : 'text-[#949ba4] hover:text-white'"
+            @click="includeGuilds = !includeGuilds"
+          >
+            Guilds
+          </button>
+          <button
+            class="rounded-lg px-3 py-1.5 text-sm font-medium transition"
+            :class="includeDMs ? 'bg-[#5865f2] text-white' : 'text-[#949ba4] hover:text-white'"
+            @click="includeDMs = !includeDMs"
+          >
+            DMs
+          </button>
+        </div>
       </div>
     </header>
 
     <div class="archive-scroll min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
       <div class="space-y-5">
-        <div class="rounded-[28px] border border-white/5 bg-[#232428] p-4 shadow-[0_20px_70px_rgba(0,0,0,0.2)]">
-          <div class="flex flex-col gap-3 lg:flex-row lg:items-center">
-            <input
-              v-model="query"
-              type="text"
-              placeholder="Search archived message content..."
-              class="flex-1 rounded-2xl border border-white/10 bg-black/10 px-4 py-3 text-sm text-white outline-none transition placeholder:text-[#949ba4] focus:border-[#5865f2]"
-            />
-            <button
-              class="rounded-2xl bg-[#5865f2] px-5 py-3 text-sm font-medium text-white transition hover:bg-[#6d78f7] disabled:cursor-not-allowed disabled:bg-[#4d5570]"
-              @click="handleSearch"
-              :disabled="loading || !query.trim()"
-            >
-              <span v-if="loading" class="loading loading-spinner loading-sm"></span>
-              <span v-else>Search</span>
-            </button>
-            <div class="flex flex-wrap gap-2 lg:ml-auto">
-              <button
-                class="rounded-2xl border px-4 py-3 text-sm font-medium transition"
-                :class="includeGuilds ? 'border-[#5865f2] bg-[#5865f2]/15 text-white' : 'border-white/10 bg-black/10 text-[#949ba4]'"
-                @click="includeGuilds = !includeGuilds"
-              >
-                Guilds
-              </button>
-              <button
-                class="rounded-2xl border px-4 py-3 text-sm font-medium transition"
-                :class="includeDMs ? 'border-[#5865f2] bg-[#5865f2]/15 text-white' : 'border-white/10 bg-black/10 text-[#949ba4]'"
-                @click="includeDMs = !includeDMs"
-              >
-                DMs
-              </button>
-            </div>
+        <div class="rounded-[24px] p-1">
+          <div class="flex flex-col gap-3 lg:flex-row lg:items-start">
+            <label class="group relative flex-1 overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#232428] transition focus-within:border-[#5865f2]/70 focus-within:bg-[#26282d]">
+              <span class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4 text-[#7f8794] transition group-focus-within:text-[#c9cdfa]">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" class="h-5 w-5 stroke-current">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z" />
+                </svg>
+              </span>
+              <input
+                v-model="query"
+                type="text"
+                placeholder="Search archived messages"
+                class="w-full bg-transparent py-4 pl-[52px] pr-4 text-[15px] text-white outline-none placeholder:text-[#6f7682]"
+                @keydown.enter.prevent="handleSearch"
+              />
+            </label>
           </div>
         </div>
 
@@ -164,8 +232,11 @@ watch(query, (value) => {
                 <span class="text-xs text-[#949ba4]">{{ new Date(result.message.created_at).toLocaleString() }}</span>
               </div>
               <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#949ba4]">
-                <span class="rounded-full bg-white/5 px-2 py-1 text-[#b5bac1]">
-                  {{ result.guild ? '#' : '@' }}{{ result.channel.name ?? result.channel.id }}
+                <span
+                  class="rounded-full bg-white/5 px-2 py-1 text-[#b5bac1]"
+                  :class="{ hidden: !result.guild }"
+                >
+                  #{{ result.channel.name ?? result.channel.id }}
                 </span>
                 <span v-if="result.guild" class="rounded-full border border-white/10 px-2 py-1 text-[#b5bac1]">
                   {{ result.guild.name ?? result.guild.id }}
@@ -184,28 +255,22 @@ watch(query, (value) => {
               <p v-if="fragmentsForResult(result).length" class="mt-2 whitespace-pre-wrap break-words text-[15px] leading-6 text-[#dbdee1]">
                 <template v-for="(fragment, index) in fragmentsForResult(result)" :key="`${result.message.id}-${index}`">
                   <span v-if="fragment.type === 'text'">{{ fragment.value }}</span>
+                  <a
+                    v-else-if="fragment.type === 'link'"
+                    :href="fragment.href"
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    class="text-[#7cb3ff] underline decoration-[#7cb3ff]/50 underline-offset-2 transition hover:text-[#9bc5ff]"
+                  >
+                    {{ fragment.value }}
+                  </a>
                   <span
                     v-else
-                    class="mx-0.5 inline-flex items-center gap-1 rounded-full border border-[#3f4552] bg-[#2b3242] px-2 py-0.5 align-text-bottom text-[13px] font-medium text-[#f2f3f5]"
-                  >
-                    <img
-                      v-if="mentionAvatarUrl(fragment)"
-                      :src="mentionAvatarUrl(fragment)"
-                      :alt="fragment.value"
-                      class="h-4 w-4 rounded-full object-cover"
-                      loading="lazy"
-                      referrerpolicy="no-referrer"
-                    />
-                    <span
-                      v-else
-                      class="flex h-4 w-4 items-center justify-center rounded-full bg-[#5865f2] text-[10px] font-bold text-white"
-                    >
-                      {{ mentionInitial(fragment) }}
-                    </span>
-                    <span>{{ fragment.value }}</span>
-                  </span>
+                    class="mx-0.5 inline rounded-md bg-[#3b4281]/35 pl-1 pr-1.25 py-[0.1rem] font-medium text-[#c9cdfb]"
+                  >@{{ fragment.value }}</span>
                 </template>
               </p>
+              <MessageLinkPreviews :previews="result.message.link_previews" />
               <MessageAttachments :attachments="result.message.attachments" />
             </div>
           </div>

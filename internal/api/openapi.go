@@ -3,6 +3,7 @@ package api
 import (
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -14,12 +15,18 @@ func newHumaAPI(mux *http.ServeMux) huma.API {
 	config := huma.DefaultConfig("Discord Archiver API", "0.1.0")
 	config.Info.Description = "HTTP API for querying a local Discord archive database."
 	config.OpenAPIPath = "/api/openapi"
-	config.DocsPath = "/api/docs"
+	config.DocsPath = ""
 	return humago.New(mux, config)
 }
 
 func registerRoutes(api huma.API, logger *slog.Logger, store *archive.Archive) {
-	service := &service{logger: logger, store: store}
+	service := &service{
+		logger: logger,
+		store:  store,
+		previewClient: &http.Client{
+			Timeout: 4 * time.Second,
+		},
+	}
 
 	huma.Register(api, huma.Operation{
 		OperationID: "health",
@@ -91,6 +98,16 @@ func registerRoutes(api huma.API, logger *slog.Logger, store *archive.Archive) {
 		Errors:      []int{http.StatusBadRequest},
 		Tags:        []string{"Messages"},
 	}, service.searchMessages)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-media",
+		Method:      http.MethodGet,
+		Path:        "/api/media",
+		Summary:     "List archived media attachments",
+		Description: "Returns paginated image, video, and audio attachments across the archive without search.",
+		Errors:      []int{http.StatusBadRequest},
+		Tags:        []string{"Messages"},
+	}, service.listMedia)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "get-message",
