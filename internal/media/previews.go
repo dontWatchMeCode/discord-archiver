@@ -117,3 +117,21 @@ func (f *Fetcher) ClearLinkPreviewImages(ctx context.Context) (int64, error) {
 
 	return cleared, nil
 }
+
+func (f *Fetcher) ClearLinkPreviews(ctx context.Context) (int64, error) {
+	result, err := f.db.ExecContext(ctx, `DELETE FROM link_previews`)
+	if err != nil {
+		return 0, fmt.Errorf("clear link previews: %w", err)
+	}
+
+	cleared, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("count cleared link previews: %w", err)
+	}
+
+	if _, err := f.RemoveOrphans(ctx); err != nil {
+		return cleared, fmt.Errorf("remove orphaned preview blobs: %w", err)
+	}
+
+	return cleared, nil
+}

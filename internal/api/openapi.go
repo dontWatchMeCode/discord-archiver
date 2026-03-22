@@ -26,7 +26,10 @@ func registerRoutes(api huma.API, logger *slog.Logger, store *archive.Archive) {
 		previewClient: &http.Client{
 			Timeout: 4 * time.Second,
 		},
+		previewFetchQueue: make(chan string, 128),
+		previewFetchSet:   make(map[string]struct{}),
 	}
+	service.startPreviewFetchWorker()
 
 	huma.Register(api, huma.Operation{
 		OperationID: "health",

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -518,9 +519,12 @@ func (s *Server) Shutdown(ctx context.Context) error {
 }
 
 type service struct {
-	logger        *slog.Logger
-	store         *archive.Archive
-	previewClient *http.Client
+	logger            *slog.Logger
+	store             *archive.Archive
+	previewClient     *http.Client
+	previewFetchQueue chan string
+	previewFetchMu    sync.Mutex
+	previewFetchSet   map[string]struct{}
 }
 
 type storedLinkPreview struct {
@@ -1151,22 +1155,14 @@ func (s *service) loadLinkPreviews(ctx context.Context, records []messageRecord)
 		return nil, err
 	}
 
-	fetches := 0
 	for _, rawURL := range uniqueURLs {
 		stored, ok := storedByURL[rawURL]
 		if ok && !shouldRefreshStoredLinkPreview(stored) {
 			continue
 		}
-		if fetches >= maxLinkPreviewFetchesPerRequest {
-			continue
+		if enqueueErr := s.enqueueLinkPreviewFetch(rawURL); enqueueErr != nil {
+			s.logger.Warn("enqueue link preview fetch", "url", rawURL, "error", enqueueErr)
 		}
-		fetched, fetchErr := s.fetchLinkPreview(ctx, rawURL)
-		if persistErr := s.saveLinkPreview(ctx, rawURL, fetched, fetchErr); persistErr != nil {
-			s.logger.Warn("save link preview", "url", rawURL, "error", persistErr)
-		} else {
-			storedByURL[rawURL] = storedLinkPreviewFromFetch(rawURL, fetched, fetchErr)
-		}
-		fetches += 1
 	}
 
 	previewsByMessageID := make(map[string][]linkPreviewSummary, len(records))
@@ -1185,6 +1181,54 @@ func (s *service) loadLinkPreviews(ctx context.Context, records []messageRecord)
 	}
 
 	return previewsByMessageID, nil
+}
+
+func (s *service) startPreviewFetchWorker() {
+	if s.previewFetchQueue == nil {
+		return
+	}
+
+	go func() {
+		for rawURL := range s.previewFetchQueue {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			preview, fetchErr := s.fetchLinkPreview(ctx, rawURL)
+			err := s.saveLinkPreview(ctx, rawURL, preview, fetchErr)
+			cancel()
+			if err != nil {
+				s.logger.Warn("save link preview", "url", rawURL, "error", err)
+			}
+			s.previewFetchMu.Lock()
+			delete(s.previewFetchSet, rawURL)
+			s.previewFetchMu.Unlock()
+		}
+	}()
+}
+
+func (s *service) enqueueLinkPreviewFetch(rawURL string) error {
+	if s.previewFetchQueue == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		preview, fetchErr := s.fetchLinkPreview(ctx, rawURL)
+		return s.saveLinkPreview(ctx, rawURL, preview, fetchErr)
+	}
+
+	s.previewFetchMu.Lock()
+	if _, exists := s.previewFetchSet[rawURL]; exists {
+		s.previewFetchMu.Unlock()
+		return nil
+	}
+	s.previewFetchSet[rawURL] = struct{}{}
+	s.previewFetchMu.Unlock()
+
+	select {
+	case s.previewFetchQueue <- rawURL:
+		return nil
+	default:
+		s.previewFetchMu.Lock()
+		delete(s.previewFetchSet, rawURL)
+		s.previewFetchMu.Unlock()
+		return fmt.Errorf("preview fetch queue is full")
+	}
 }
 
 func (s *service) loadStoredLinkPreviews(ctx context.Context, urls []string) (map[string]storedLinkPreview, error) {
@@ -1482,7 +1526,7 @@ func (s *service) fetchLinkPreview(ctx context.Context, rawURL string) (*fetched
 		switch tt {
 		case html.ErrorToken:
 			if tokenizer.Err() == io.EOF {
-				finalizeFetchedLinkPreview(preview, resp.Request.URL.String())
+				finalizeFetchedLinkPreview(preview, rawURL)
 				if preview.Title == "" && preview.Description == "" && preview.ImageURL == "" && preview.SiteName == "" {
 					return nil, fmt.Errorf("no preview metadata")
 				}

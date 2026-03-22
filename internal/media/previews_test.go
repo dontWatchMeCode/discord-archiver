@@ -111,6 +111,49 @@ func TestClearLinkPreviewImagesClearsDBStateAndRemovesBlob(t *testing.T) {
 	}
 }
 
+func TestClearLinkPreviewsDeletesRowsAndRemovesBlob(t *testing.T) {
+	t.Parallel()
+
+	store := openTestArchive(t)
+	mediaDir := t.TempDir()
+	hash := "previewhash"
+	blobPath := filepath.Join(mediaDir, "sha256", hash[:2], hash)
+	if err := os.MkdirAll(filepath.Dir(blobPath), 0o755); err != nil {
+		t.Fatalf("create blob dir: %v", err)
+	}
+	if err := os.WriteFile(blobPath, []byte("preview-bytes"), 0o644); err != nil {
+		t.Fatalf("write blob: %v", err)
+	}
+
+	if _, err := store.DB.ExecContext(context.Background(), `
+		INSERT INTO link_previews (url, title, description, image_url, image_sha256, image_downloaded_at, fetched_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, "https://example.com/post/1", "Preview title", "Preview body", "https://cdn.example/preview.png", hash, "2026-03-21T10:16:00Z", "2026-03-21T10:15:00Z"); err != nil {
+		t.Fatalf("insert link preview: %v", err)
+	}
+
+	fetcher := NewFetcher(slog.Default(), store.DB, mediaDir, 0, 0, "")
+	cleared, err := fetcher.ClearLinkPreviews(context.Background())
+	if err != nil {
+		t.Fatalf("clear link previews: %v", err)
+	}
+	if cleared != 1 {
+		t.Fatalf("expected 1 cleared preview row, got %d", cleared)
+	}
+
+	var remaining int
+	if err := store.DB.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM link_previews`).Scan(&remaining); err != nil {
+		t.Fatalf("count remaining link previews: %v", err)
+	}
+	if remaining != 0 {
+		t.Fatalf("expected no remaining link previews, got %d", remaining)
+	}
+
+	if _, err := os.Stat(blobPath); !os.IsNotExist(err) {
+		t.Fatalf("expected orphaned preview blob removed, got err=%v", err)
+	}
+}
+
 func openTestArchive(t *testing.T) *archive.Archive {
 	t.Helper()
 

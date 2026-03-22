@@ -202,6 +202,7 @@ func runMedia(args []string) {
 	watch := fs.Bool("watch", false, "continuously watch for new attachments")
 	orphan := fs.Bool("orphan", false, "list files on disk not in database")
 	gc := fs.Bool("gc", false, "delete orphaned files (files on disk not in database)")
+	clearPreviews := fs.Bool("clear-previews", false, "clear cached link preview metadata and remove orphaned preview blobs")
 	clearPreviewImages := fs.Bool("clear-preview-images", false, "clear cached link preview images from the database and remove orphaned blobs")
 	fs.Parse(args)
 
@@ -234,6 +235,16 @@ func runMedia(args []string) {
 			os.Exit(1)
 		}
 		fmt.Printf("removed %d orphaned files\n", removed)
+		return
+	}
+
+	if *clearPreviews {
+		cleared, err := fetcher.ClearLinkPreviews(ctx)
+		if err != nil {
+			logger.Error("clear previews failed", "error", err)
+			os.Exit(1)
+		}
+		fmt.Printf("cleared %d cached previews\n", cleared)
 		return
 	}
 

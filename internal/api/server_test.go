@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dontWatchMeCode/discord-archiver/internal/archive"
 	"github.com/dontWatchMeCode/discord-archiver/internal/db"
@@ -410,6 +412,70 @@ func TestFetchLinkPreviewParsesOpenGraphMetadata(t *testing.T) {
 	}
 	if preview.CanonicalURL != "https://example.com/posts/123" {
 		t.Fatalf("expected canonical URL, got %q", preview.CanonicalURL)
+	}
+}
+
+func TestPreviewFetchQueuePersistsQueuedPreview(t *testing.T) {
+	t.Parallel()
+
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, `<!doctype html><html><head><meta property="og:title" content="Queued preview"></head></html>`)
+	}))
+	t.Cleanup(remote.Close)
+
+	store := newTestArchive(t)
+	svc := &service{
+		logger:            slog.Default(),
+		store:             store,
+		previewClient:     remote.Client(),
+		previewFetchQueue: make(chan string, 1),
+		previewFetchSet:   make(map[string]struct{}),
+	}
+	svc.startPreviewFetchWorker()
+
+	err := svc.enqueueLinkPreviewFetch(remote.URL)
+	if err != nil {
+		t.Fatalf("enqueue link preview fetch: %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		var title sql.NullString
+		err := store.DB.QueryRowContext(context.Background(), `SELECT title FROM link_previews WHERE url = ?`, remote.URL).Scan(&title)
+		if err == nil {
+			if !title.Valid || title.String != "Queued preview" {
+				t.Fatalf("expected queued preview title, got %v", title)
+			}
+			return
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("query queued preview: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	t.Fatal("timed out waiting for queued preview save")
+}
+
+func TestEnqueueLinkPreviewFetchDeduplicatesURLs(t *testing.T) {
+	t.Parallel()
+
+	svc := &service{
+		logger:            slog.Default(),
+		previewFetchQueue: make(chan string, 4),
+		previewFetchSet:   make(map[string]struct{}),
+	}
+
+	if err := svc.enqueueLinkPreviewFetch("https://example.com/post/1"); err != nil {
+		t.Fatalf("first enqueue: %v", err)
+	}
+	if err := svc.enqueueLinkPreviewFetch("https://example.com/post/1"); err != nil {
+		t.Fatalf("second enqueue: %v", err)
+	}
+
+	if got := len(svc.previewFetchQueue); got != 1 {
+		t.Fatalf("expected deduplicated queue length 1, got %d", got)
 	}
 }
 
