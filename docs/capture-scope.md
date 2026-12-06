@@ -6,6 +6,7 @@ Current scope:
 - capture `GET /api/v*/channels/{channel_id}/messages`
 - capture Gateway `READY` events from Discord websocket traffic
 - store messages, users, channels, guild ids, revisions, and attachment URLs in SQLite
+- download attachments, link preview images, guild icons, and user avatars to disk
 - use `sqlc` for all database queries
 
 Current guild metadata behavior intentionally follows the original Python project more closely:
@@ -16,6 +17,4 @@ Current guild metadata behavior intentionally follows the original Python projec
 
 Not implemented yet:
 
-- websocket gateway capture
-- media/blob downloading
 - HTML or DCE exporters
