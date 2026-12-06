@@ -4,17 +4,20 @@ Messages-only Discord archiver in Go. Captures message history through a local p
 
 ## Run
 
-```bash
-go run ./cmd/discord-archiver serve --listen :8080 --db ~/.local/share/discord-archiver/archive.db
-```
-
-The proxy listens on `:8080`; the archive API and web UI listen on `:8888`. Change the API and UI port with `--api-listen`:
+The Go binary embeds `web/dist`. These commands require existing frontend assets;
+a fresh checkout currently cannot build them with `make build`.
 
 ```bash
-go run ./cmd/discord-archiver serve --listen :8080 --api-listen :8888
+go run ./cmd/discord-archiver serve --db ~/.local/share/discord-archiver/archive.db
 ```
 
-Point Discord at the proxy and browse channels. Discord only accepts the proxy certificate if the client trusts `ca.crt` from the database directory.
+The proxy listens on `127.0.0.1:8080`; the archive API and web UI listen on `127.0.0.1:8888`. Use `--api-listen` to change the API and UI address:
+
+```bash
+go run ./cmd/discord-archiver serve --api-listen 127.0.0.1:9999
+```
+
+Use `127.0.0.1:8080` as the proxy address. Discord only accepts the proxy certificate if the client trusts `ca.crt` from the database directory.
 
 - [Capture scope](docs/capture-scope.md): what is captured, and what is not implemented yet.
 - [Trust the root CA](docs/trust-ca.md): `ca.crt`/`ca.key` reuse rules and Linux trust commands.
