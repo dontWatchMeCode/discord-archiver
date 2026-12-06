@@ -1,11 +1,11 @@
 # Discord Archiver
 
-Messages-only Discord archiver in Go. Captures message history through a local proxy and stores it in SQLite.
+Discord archiver in Go. Captures messages through a local proxy, stores records in SQLite, and saves downloaded media to disk.
 
 ## Run
 
-The Go binary embeds `web/dist`. These commands require existing frontend assets;
-a fresh checkout currently cannot build them with `make build`.
+The Go binary embeds `web/dist`. The commands below require an existing frontend
+build; `make build` currently fails on a fresh checkout.
 
 ```bash
 go run ./cmd/discord-archiver serve --db ~/.local/share/discord-archiver/archive.db
