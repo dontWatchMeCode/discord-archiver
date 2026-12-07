@@ -22,3 +22,7 @@ Use `127.0.0.1:8080` as the proxy address. Discord only accepts the proxy certif
 - [Capture scope](docs/capture-scope.md): what is captured, and what is not implemented yet.
 - [Trust the root CA](docs/trust-ca.md): `ca.crt`/`ca.key` reuse rules and Linux trust commands.
 - [Development](docs/development.md): sqlc, API and frontend workflow, make targets, NilAway.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
