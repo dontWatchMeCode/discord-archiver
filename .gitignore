@@ -6,3 +6,7 @@ web/dist/*
 !web/dist/.gitkeep
 web/.vite/
 web/openapi.json
+
+# Build output
+/bin/
+/discordless-media
